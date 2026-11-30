@@ -9,7 +9,7 @@
     "frontend"
   ],
   "scripts": {
-    "typecheck": "npm run typecheck -w @orbitra/shared && npm run typecheck -w @orbitra/backend && npm run typecheck -w @orbitra/frontend",
+    "typecheck": "npm run build -w @orbitra/shared && npm run typecheck -w @orbitra/backend && npm run typecheck -w @orbitra/frontend",
     "lint": "eslint .",
     "test": "npm run test -w @orbitra/shared && npm run test -w @orbitra/backend && npm run test -w @orbitra/frontend",
     "build": "npm run build -w @orbitra/shared && npm run build -w @orbitra/backend && npm run build -w @orbitra/frontend",
