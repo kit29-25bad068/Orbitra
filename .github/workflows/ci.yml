@@ -1,0 +1,65 @@
+name: ORBITRA CI (Continuous Testing & Readiness — RDM-01, RDM-04)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify-phase2:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgis/postgis:16-3.4
+        env:
+          POSTGRES_USER: orbitra_test
+          POSTGRES_PASSWORD: orbitra_test_ci_password
+          POSTGRES_DB: orbitra_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U orbitra_test -d orbitra_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      NODE_ENV: test
+      PORT: "4000"
+      APP_ORIGIN: http://localhost:5173
+      DATABASE_URL: postgresql://orbitra_test:orbitra_test_ci_password@127.0.0.1:5432/orbitra_test
+      SESSION_SECRET: ci_test_only_session_secret_min_32_characters_long
+      GUEST_TOKEN_HMAC_KEY: ci_test_only_hmac_key_min_32_characters_long
+      AI_ENABLED: "false"
+      SMS_ENABLED: "false"
+      EXTERNAL_ALERT_AUTO_PUBLISH: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint & enforce module boundaries
+        run: npm run lint
+
+      - name: TypeScript strict typecheck
+        run: npm run typecheck
+
+      - name: Run Batch 01 PostgreSQL + PostGIS migrations and seed check
+        run: npm run db:migrate -w @orbitra/backend && npm run db:seed -w @orbitra/backend
+
+      - name: Execute unit & integration test suites (RDM-01)
+        run: npm run test
+
+      - name: Build shared, backend, and frontend PWA bundles
+        run: npm run build

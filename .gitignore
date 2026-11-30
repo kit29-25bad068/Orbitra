@@ -1,0 +1,19 @@
+# Dependencies & Build Outputs
+node_modules/
+dist/
+coverage/
+.vite/
+
+# Local Environment & Secrets (NEVER commit real secrets)
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# Test & IDE Artifacts
+playwright-report/
+test-results/
+*.log
+.DS_Store
+Thumbs.db

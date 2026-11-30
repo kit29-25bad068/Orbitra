@@ -1,0 +1,31 @@
+{
+  "name": "orbitra-monorepo",
+  "version": "0.2.0-phase2",
+  "private": true,
+  "description": "ORBITRA — Networked Emergency Response & Action Mobilization (Phase 2 Foundation)",
+  "workspaces": [
+    "packages/*",
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "typecheck": "npm run typecheck -w @orbitra/shared && npm run typecheck -w @orbitra/backend && npm run typecheck -w @orbitra/frontend",
+    "lint": "eslint .",
+    "test": "npm run test -w @orbitra/shared && npm run test -w @orbitra/backend && npm run test -w @orbitra/frontend",
+    "build": "npm run build -w @orbitra/shared && npm run build -w @orbitra/backend && npm run build -w @orbitra/frontend",
+    "verify:phase2": "npm run lint && npm run typecheck && npm run test && npm run build"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.1",
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^22.15.3",
+    "eslint": "^9.39.1",
+    "typescript": "^5.8.3",
+    "typescript-eslint": "^8.34.1",
+    "vitest": "^3.2.4"
+  },
+  "engines": {
+    "node": ">=22.0.0",
+    "npm": ">=10.0.0"
+  }
+}

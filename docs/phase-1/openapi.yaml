@@ -1,0 +1,4141 @@
+openapi: 3.1.0
+info:
+  title: ORBITRA Emergency Coordination API
+  version: 1.2.0-phase1-consolidated
+  description: >
+    Authoritative Phase 1 REST & SSE OpenAPI 3.1.0 contract for ORBITRA MVP.
+    Aligned with Approved Phase 0 Decisions DEC-01..DEC-14, DB-R01..DB-R13, and OA-01..OA-10.
+    Maximum JSON request body size in MVP is 64 KB (413 PAYLOAD_TOO_LARGE if exceeded).
+    Public endpoints unconditionally exclude simulated and unreviewed data.
+    Deferred features (attachments DEC-02, citizen registration DEC-04, cross-region UI DEC-05,
+    online TTS/full audio packs DEC-07, SMS DEC-11, AI endpoints DEC-13) are excluded from MVP paths.
+servers:
+  - url: /api/v1
+    description: ORBITRA API v1 base path
+
+tags:
+  - name: Health
+  - name: Auth
+  - name: Volunteers
+  - name: Regions
+  - name: Preparedness
+  - name: Shelters
+  - name: Alerts
+  - name: Distress
+  - name: Incidents
+  - name: Resources
+  - name: Assignments
+  - name: Notifications
+  - name: Admin
+
+components:
+  securitySchemes:
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: orb_sid
+      description: HttpOnly Secure SameSite=Lax staff/volunteer session cookie (8h idle / 24h absolute).
+    CsrfHeader:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+      description: Required on all state-changing cookie-authenticated requests.
+    GuestTrackingHeader:
+      type: http
+      scheme: bearer
+      bearerFormat: ORB-Tracking-Secret
+      description: Guest 192-bit tracking secret paired with ReferenceCodeHeader (never in URL query).
+    ReferenceCodeHeader:
+      type: apiKey
+      in: header
+      name: X-Reference-Code
+      description: Guest human-readable reference code required alongside GuestTrackingHeader.
+
+  parameters:
+    IdempotencyKeyHeader:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, format: uuid }
+      description: Authoritative UUIDv4 idempotency key; must match clientSubmissionId/clientUpdateId if in body.
+    IdempotencySealKeyHeader:
+      name: X-Idempotency-Seal-Key
+      in: header
+      required: false
+      schema:
+        type: string
+        minLength: 43
+        maxLength: 43
+        pattern: "^[A-Za-z0-9_-]{43}$"
+      description: >
+        Client-ephemeral 256-bit (32-byte) key encoded as exact 43-character unpadded base64url for AES-256-GCM
+        sealed receipt replay (OA-10, Blocker 5). Held in IndexedDB only while offline outbox item is unsynced;
+        server passes exact UTF-8 canonical AAD ORBITRA:v1|<idempotency_key>|<endpoint_key>|<actor_scope>|<is_simulated>
+        to GCM authentication with a 12-byte CSPRNG IV and 16-byte tag, stores sha256Hex(aadBytes) in aadBindingHash
+        for fast binding pre-check, zeroizes key immediately from RAM, and returns 400 INVALID_SEAL_KEY if malformed.
+    ClientDeviceTokenHeader:
+      name: X-Client-Device-Token
+      in: header
+      required: false
+      schema: { type: string, minLength: 16, maxLength: 128 }
+      description: Optional CGNAT-safe client bucket token; falls back to /24 IPv4 or /48 IPv6 subnet throttling.
+    CursorParam:
+      name: cursor
+      in: query
+      required: false
+      schema: { type: string }
+    LimitParam:
+      name: limit
+      in: query
+      required: false
+      schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+    IncludeSimulatedParam:
+      name: includeSimulated
+      in: query
+      required: false
+      schema: { type: boolean, default: false }
+      description: >
+        Staff-only simulation visibility flag requiring simulation:read permission paired with the endpoint's
+        domain read permission and caller region assignment (OA-08). Analytics permissions (analytics:read_region,
+        analytics:read_platform) never substitute for simulation:read.
+
+  schemas:
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, correlationId, retryable]
+          properties:
+            code: { type: string }
+            message: { type: string }
+            correlationId: { type: string, format: uuid }
+            retryable: { type: boolean }
+            fieldErrors:
+              type: array
+              items:
+                type: object
+                required: [field, code, message]
+                properties:
+                  field: { type: string }
+                  code: { type: string }
+                  message: { type: string }
+            conflictDetails:
+              type: object
+              required: [serverCurrentStatus, preservedFieldUpdateId, syncConflictStatus, localCacheAction]
+              properties:
+                serverCurrentStatus: { type: string, enum: [CANCELLED, REASSIGNED, COMPLETED, DECLINED] }
+                preservedFieldUpdateId: { type: string, format: uuid }
+                syncConflictStatus: { type: string, enum: [PRESERVED_FOR_REVIEW] }
+                localCacheAction: { type: string, enum: [PURGE_TASK_CACHE] }
+
+    PaginationMeta:
+      type: object
+      required: [nextCursor, hasMore]
+      properties:
+        nextCursor: { type: [string, "null"] }
+        hasMore: { type: boolean }
+
+    HealthResponse:
+      type: object
+      description: Minimal redacted public health status (Add #18).
+      required: [status, timestamp]
+      properties:
+        status: { type: string, enum: [OK, DEGRADED, DOWN] }
+        timestamp: { type: string, format: date-time }
+        checks:
+          type: object
+          properties:
+            database: { type: string, enum: [OK, DOWN] }
+            postgis: { type: string, enum: [OK, DOWN] }
+            worker: { type: string, enum: [OK, DEGRADED, DOWN] }
+
+    GeoPoint:
+      type: object
+      required: [lat, lng]
+      properties:
+        lat: { type: number, minimum: -90, maximum: 90 }
+        lng: { type: number, minimum: -180, maximum: 180 }
+        accuracyMeters: { type: number, minimum: 0 }
+
+    LoginRequest:
+      type: object
+      required: [identifier, password]
+      properties:
+        identifier: { type: string, minLength: 3, maxLength: 255 }
+        password: { type: string, minLength: 8, maxLength: 128 }
+
+    SessionInfoResponse:
+      type: object
+      description: Returned strictly by /auth/login and /auth/session; never reused in admin APIs (OA-02).
+      required: [userId, fullName, role, permissions, regionIds, csrfToken, idleExpiresAt, expiresAt]
+      properties:
+        userId: { type: string, format: uuid }
+        fullName: { type: string }
+        role: { type: string, enum: [CITIZEN, VOLUNTEER, COORDINATOR, FIELD_RESPONDER, ADMINISTRATOR] }
+        volunteerVerificationStatus:
+          type: [string, "null"]
+          enum: [REGISTERED, PENDING_VERIFICATION, VERIFIED, REJECTED, SUSPENDED, null]
+        permissions:
+          type: array
+          items: { type: string }
+        regionIds:
+          type: array
+          items: { type: string, format: uuid }
+        csrfToken: { type: string }
+        idleExpiresAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+
+    PasswordForgotRequest:
+      type: object
+      required: [identifier]
+      properties:
+        identifier: { type: string, minLength: 3, maxLength: 255 }
+
+    PasswordForgotResponse:
+      type: object
+      required: [message]
+      properties:
+        message: { type: string }
+
+    PasswordResetRequest:
+      type: object
+      required: [resetToken, newPassword]
+      properties:
+        resetToken: { type: string, minLength: 16, maxLength: 256 }
+        newPassword: { type: string, minLength: 10, maxLength: 128 }
+
+    GenericMessageResponse:
+      type: object
+      required: [message]
+      properties:
+        message: { type: string }
+
+    VolunteerRegisterRequest:
+      type: object
+      required: [fullName, phone, password, regionId, skills]
+      properties:
+        fullName: { type: string, minLength: 2, maxLength: 150 }
+        phone: { type: string, minLength: 8, maxLength: 20 }
+        email: { type: string, format: email }
+        password: { type: string, minLength: 10, maxLength: 128 }
+        regionId: { type: string, format: uuid }
+        skills:
+          type: array
+          items: { type: string }
+
+    VolunteerProfileResponse:
+      type: object
+      required: [userId, fullName, regionId, verificationStatus, availabilityStatus, skills]
+      properties:
+        userId: { type: string, format: uuid }
+        fullName: { type: string }
+        regionId: { type: string, format: uuid }
+        verificationStatus: { type: string, enum: [REGISTERED, PENDING_VERIFICATION, VERIFIED, REJECTED, SUSPENDED] }
+        availabilityStatus: { type: string, enum: [AVAILABLE, UNAVAILABLE, ON_TASK] }
+        skills:
+          type: array
+          items: { type: string }
+
+    VolunteerPatchRequest:
+      type: object
+      properties:
+        skills:
+          type: array
+          items: { type: string }
+        availabilityStatus: { type: string, enum: [AVAILABLE, UNAVAILABLE] }
+
+    VolunteerOpportunityItem:
+      type: object
+      required: [id, regionId, title, requiredSkills, status]
+      properties:
+        id: { type: string, format: uuid }
+        regionId: { type: string, format: uuid }
+        title: { type: string }
+        requiredSkills:
+          type: array
+          items: { type: string }
+        status: { type: string }
+
+    VolunteerVerifyRequest:
+      type: object
+      required: [targetStatus]
+      properties:
+        targetStatus: { type: string, enum: [VERIFIED, REJECTED, SUSPENDED] }
+        reviewNotes: { type: string, maxLength: 500 }
+
+    RegionSummary:
+      type: object
+      required: [id, code, nameEn, nameTranslations, isActive]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string }
+        nameEn: { type: string }
+        nameTranslations:
+          type: object
+          additionalProperties: { type: string }
+        isActive: { type: boolean }
+
+    RegionCreateRequest:
+      type: object
+      required: [code, nameEn, nameTranslations]
+      properties:
+        code: { type: string, minLength: 2, maxLength: 30 }
+        nameEn: { type: string, minLength: 2, maxLength: 120 }
+        nameTranslations:
+          type: object
+          additionalProperties: { type: string }
+
+    RegionPatchRequest:
+      type: object
+      properties:
+        nameEn: { type: string, minLength: 2, maxLength: 120 }
+        nameTranslations:
+          type: object
+          additionalProperties: { type: string }
+        isActive: { type: boolean }
+
+    DistrictSummary:
+      type: object
+      required: [id, regionId, code, nameEn, isActive]
+      properties:
+        id: { type: string, format: uuid }
+        regionId: { type: string, format: uuid }
+        code: { type: string }
+        nameEn: { type: string }
+        isActive: { type: boolean }
+
+    PreparednessGuideItem:
+      type: object
+      required: [id, slug, hazardType, titleTranslations, bodyTranslations, contentVersion, isReviewed, checklistItems]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        hazardType: { type: string, enum: [FLOOD, CYCLONE, GENERAL] }
+        titleTranslations:
+          type: object
+          additionalProperties: { type: string }
+        bodyTranslations:
+          type: object
+          additionalProperties: { type: string }
+        contentVersion: { type: integer }
+        isReviewed: { type: boolean, enum: [true] }
+        checklistItems:
+          type: array
+          items:
+            type: object
+            required: [id, sortOrder, itemTranslations, isCritical]
+            properties:
+              id: { type: string, format: uuid }
+              sortOrder: { type: integer }
+              itemTranslations:
+                type: object
+                additionalProperties: { type: string }
+              isCritical: { type: boolean }
+
+    PreparednessGuideCreateRequest:
+      type: object
+      required: [slug, hazardType, titleTranslations, bodyTranslations, checklistItems]
+      properties:
+        slug: { type: string, minLength: 3, maxLength: 80 }
+        hazardType: { type: string, enum: [FLOOD, CYCLONE, GENERAL] }
+        titleTranslations:
+          type: object
+          additionalProperties: { type: string }
+        bodyTranslations:
+          type: object
+          additionalProperties: { type: string }
+        checklistItems:
+          type: array
+          items:
+            type: object
+            required: [sortOrder, itemTranslations, isCritical]
+            properties:
+              sortOrder: { type: integer, minimum: 0 }
+              itemTranslations:
+                type: object
+                additionalProperties: { type: string }
+              isCritical: { type: boolean }
+
+    EmergencyContactItem:
+      type: object
+      required: [id, serviceNameTranslations, phoneNumber, isTollFree]
+      properties:
+        id: { type: string, format: uuid }
+        regionId: { type: [string, "null"], format: uuid }
+        districtId: { type: [string, "null"], format: uuid }
+        serviceNameTranslations:
+          type: object
+          additionalProperties: { type: string }
+        phoneNumber: { type: string }
+        isTollFree: { type: boolean }
+
+    PublicAudioClipItem:
+      type: object
+      description: Reviewed non-simulated public audio clips only (OA-05, DEC-07).
+      required: [id, targetType, isSimulated, languageCode, clipUrl, mimeType, durationSeconds, byteSize, isReviewed, contentVersion]
+      properties:
+        id: { type: string, format: uuid }
+        targetType: { type: string, enum: [PREPAREDNESS_GUIDE, ALERT] }
+        preparednessGuideId: { type: [string, "null"], format: uuid }
+        alertId: { type: [string, "null"], format: uuid }
+        isSimulated: { type: boolean, enum: [false] }
+        languageCode: { type: string, enum: [ta, en, hi, te, ml, kn] }
+        clipUrl: { type: string, format: uri }
+        mimeType: { type: string }
+        durationSeconds: { type: integer, minimum: 1, maximum: 300 }
+        byteSize: { type: integer, minimum: 1 }
+        isReviewed: { type: boolean, enum: [true] }
+        contentVersion: { type: integer }
+
+    ShelterSummary:
+      type: object
+      required: [id, regionId, districtId, nameTranslations, addressText, location, operationalStatus, isStale]
+      properties:
+        id: { type: string, format: uuid }
+        regionId: { type: string, format: uuid }
+        districtId: { type: string, format: uuid }
+        localityId: { type: [string, "null"], format: uuid }
+        nameTranslations:
+          type: object
+          additionalProperties: { type: string }
+        addressText: { type: string }
+        location: { $ref: "#/components/schemas/GeoPoint" }
+        operationalStatus: { type: string, enum: [OPEN, FULL, CLOSED, AT_RISK, UNVERIFIED] }
+        capacityTotal: { type: [integer, "null"], minimum: 0 }
+        capacityOccupied: { type: [integer, "null"], minimum: 0 }
+        lastVerifiedAt: { type: [string, "null"], format: date-time }
+        isStale: { type: boolean }
+
+    ShelterCreateRequest:
+      type: object
+      required: [regionId, districtId, nameTranslations, addressText, location, operationalStatus]
+      properties:
+        regionId: { type: string, format: uuid }
+        districtId: { type: string, format: uuid }
+        localityId: { type: string, format: uuid }
+        nameTranslations:
+          type: object
+          additionalProperties: { type: string }
+        addressText: { type: string, minLength: 5, maxLength: 500 }
+        location: { $ref: "#/components/schemas/GeoPoint" }
+        operationalStatus: { type: string, enum: [OPEN, FULL, CLOSED, AT_RISK, UNVERIFIED] }
+        capacityTotal: { type: integer, minimum: 0 }
+
+    ShelterStatusPatchRequest:
+      type: object
+      required: [operationalStatus]
+      properties:
+        operationalStatus: { type: string, enum: [OPEN, FULL, CLOSED, AT_RISK] }
+        capacityTotal: { type: integer, minimum: 0 }
+        capacityOccupied: { type: integer, minimum: 0 }
+
+    PublicAlertTranslationItem:
+      type: object
+      description: Public alerts expose human-reviewed translations only (OA-06).
+      required: [id, languageCode, contentTier, provenance, isReviewed, contentVersion, translatedTitle, translatedBody, safetyInstructions]
+      properties:
+        id: { type: string, format: uuid }
+        languageCode: { type: string, enum: [ta, en, hi, te, ml, kn] }
+        contentTier: { type: string, enum: [REVIEWED_SIMPLIFIED, TRANSLATED] }
+        provenance: { type: string, enum: [HUMAN_AUTHORED, HUMAN_TRANSLATED] }
+        isReviewed: { type: boolean, enum: [true] }
+        contentVersion: { type: integer }
+        translatedTitle: { type: string }
+        translatedBody: { type: string }
+        safetyInstructions: { type: string }
+
+    StaffAlertTranslationItem:
+      type: object
+      required: [id, languageCode, contentTier, provenance, isReviewed, contentVersion, translatedTitle, translatedBody, safetyInstructions]
+      properties:
+        id: { type: string, format: uuid }
+        languageCode: { type: string, enum: [ta, en, hi, te, ml, kn] }
+        contentTier: { type: string, enum: [REVIEWED_SIMPLIFIED, TRANSLATED, AI_ASSISTED] }
+        provenance: { type: string, enum: [HUMAN_AUTHORED, HUMAN_TRANSLATED, BHASHINI_MT, GEMINI_AI] }
+        isReviewed: { type: boolean }
+        reviewerUserId: { type: [string, "null"], format: uuid }
+        contentVersion: { type: integer }
+        translatedTitle: { type: string }
+        translatedBody: { type: string }
+        safetyInstructions: { type: string }
+
+    AlertCreateRequest:
+      type: object
+      required: [regionId, hazardCategory, severity, officialTitle, officialBody, sourceLanguage, isSimulated]
+      properties:
+        regionId: { type: string, format: uuid }
+        districtIds:
+          type: array
+          items: { type: string, format: uuid }
+        hazardCategory: { type: string, enum: [FLOOD, CYCLONE, STORM_SURGE, HEAVY_RAIN, OTHER] }
+        severity: { type: string, enum: [ADVISORY, WATCH, WARNING, EMERGENCY] }
+        officialTitle: { type: string, minLength: 5, maxLength: 200 }
+        officialBody: { type: string, minLength: 10, maxLength: 5000 }
+        sourceLanguage: { type: string, enum: [ta, en, hi, te, ml, kn] }
+        isSimulated: { type: boolean }
+        expiresAt: { type: string, format: date-time }
+
+    AlertPatchRequest:
+      type: object
+      required: [version]
+      properties:
+        version: { type: integer, minimum: 1 }
+        severity: { type: string, enum: [ADVISORY, WATCH, WARNING, EMERGENCY] }
+        officialTitle: { type: string, minLength: 5, maxLength: 200 }
+        officialBody: { type: string, minLength: 10, maxLength: 5000 }
+        expiresAt: { type: string, format: date-time }
+
+    AlertTransitionRequest:
+      type: object
+      required: [version]
+      properties:
+        version: { type: integer, minimum: 1 }
+        reason: { type: string, maxLength: 500 }
+
+    AlertSupersedeRequest:
+      type: object
+      description: Inherits regionId and isSimulated strictly from parent alert (Add #2).
+      required: [version, severity, officialTitle, officialBody, sourceLanguage]
+      properties:
+        version: { type: integer, minimum: 1 }
+        severity: { type: string, enum: [ADVISORY, WATCH, WARNING, EMERGENCY] }
+        officialTitle: { type: string, minLength: 5, maxLength: 200 }
+        officialBody: { type: string, minLength: 10, maxLength: 5000 }
+        sourceLanguage: { type: string, enum: [ta, en, hi, te, ml, kn] }
+        expiresAt: { type: string, format: date-time }
+
+    AlertTranslationCreateRequest:
+      type: object
+      required: [languageCode, contentTier, translatedTitle, translatedBody, safetyInstructions]
+      properties:
+        languageCode: { type: string, enum: [ta, en, hi, te, ml, kn] }
+        contentTier: { type: string, enum: [REVIEWED_SIMPLIFIED, TRANSLATED] }
+        translatedTitle: { type: string, minLength: 3, maxLength: 200 }
+        translatedBody: { type: string, minLength: 5, maxLength: 5000 }
+        safetyInstructions: { type: string, minLength: 5, maxLength: 3000 }
+
+    PublicAlertSummary:
+      type: object
+      required: [id, regionId, hazardCategory, severity, status, isSimulated, officialTitle, officialBody, sourceLanguage, issuedAt, translations]
+      properties:
+        id: { type: string, format: uuid }
+        regionId: { type: string, format: uuid }
+        hazardCategory: { type: string }
+        severity: { type: string }
+        status: { type: string, enum: [PUBLISHED] }
+        isSimulated: { type: boolean, enum: [false] }
+        officialTitle: { type: string }
+        officialBody: { type: string }
+        sourceLanguage: { type: string }
+        issuedAt: { type: string, format: date-time }
+        expiresAt: { type: [string, "null"], format: date-time }
+        translations:
+          type: array
+          items: { $ref: "#/components/schemas/PublicAlertTranslationItem" }
+
+    StaffAlertDetail:
+      type: object
+      required: [id, regionId, sourceType, hazardCategory, severity, status, isSimulated, officialTitle, officialBody, sourceLanguage, authorUserId, version, translations]
+      properties:
+        id: { type: string, format: uuid }
+        regionId: { type: string, format: uuid }
+        sourceType: { type: string, enum: [COORDINATOR, SIMULATED, EXTERNAL_FEED] }
+        hazardCategory: { type: string }
+        severity: { type: string }
+        status: { type: string, enum: [DRAFT, VALIDATION, REVIEW, AUTHORIZED, PUBLISHED, EXPIRED, WITHDRAWN, SUPERSEDED] }
+        isSimulated: { type: boolean }
+        officialTitle: { type: string }
+        officialBody: { type: string }
+        sourceLanguage: { type: string }
+        authorUserId: { type: string, format: uuid }
+        validatorUserId: { type: [string, "null"], format: uuid }
+        reviewerUserId: { type: [string, "null"], format: uuid }
+        authorizerUserId: { type: [string, "null"], format: uuid }
+        publisherUserId: { type: [string, "null"], format: uuid }
+        validatedAt: { type: [string, "null"], format: date-time }
+        reviewedAt: { type: [string, "null"], format: date-time }
+        authorizedAt: { type: [string, "null"], format: date-time }
+        issuedAt: { type: [string, "null"], format: date-time }
+        expiresAt: { type: [string, "null"], format: date-time }
+        version: { type: integer }
+        translations:
+          type: array
+          items: { $ref: "#/components/schemas/StaffAlertTranslationItem" }
+
+    PublicDistressCreateRequest:
+      type: object
+      description: >
+        Public citizen structured distress intake payload (DEC-02, API-F05, Blocker 4). isSimulated must be false
+        or omitted; addressText, landmarkText, and location are optional/nullable provided >=1 usable location is supplied.
+      required: [clientSubmissionId, regionId, districtId, categoryCode, affectedCount, urgencyLevel]
+      properties:
+        clientSubmissionId: { type: string, format: uuid }
+        regionId: { type: string, format: uuid }
+        districtId: { type: string, format: uuid }
+        localityId: { type: [string, "null"], format: uuid }
+        isSimulated: { type: boolean, enum: [false], default: false }
+        categoryCode:
+          type: string
+          enum: [EVACUATION, MEDICAL, DRINKING_WATER, FOOD_SUPPLIES, INFANT_CARE, ELDERLY_ASSISTANCE, MOBILITY_ASSISTANCE, OTHER]
+        affectedCount: { type: integer, minimum: 1, maximum: 500 }
+        waterDepthCm: { type: [integer, "null"], minimum: 0, maximum: 2000 }
+        hasMedicalNeed: { type: boolean, default: false }
+        hasInfant: { type: boolean, default: false }
+        hasElderly: { type: boolean, default: false }
+        hasMobilityNeed: { type: boolean, default: false }
+        urgencyLevel: { type: string, enum: [LOW, MODERATE, HIGH, CRITICAL] }
+        addressText: { type: [string, "null"], minLength: 3, maxLength: 500 }
+        landmarkText: { type: [string, "null"], minLength: 2, maxLength: 255 }
+        location:
+          oneOf:
+            - $ref: "#/components/schemas/GeoPoint"
+            - type: "null"
+        contactPhone: { type: [string, "null"], maxLength: 20 }
+        contactName: { type: [string, "null"], maxLength: 120 }
+        notes: { type: [string, "null"], maxLength: 1000 }
+      anyOf:
+        - required: [addressText]
+          properties:
+            addressText: { type: string, minLength: 3, maxLength: 500 }
+        - required: [landmarkText]
+          properties:
+            landmarkText: { type: string, minLength: 2, maxLength: 255 }
+        - required: [location]
+          properties:
+            location: { $ref: "#/components/schemas/GeoPoint" }
+
+    SimulatedDistressCreateRequest:
+      type: object
+      description: >
+        Authenticated Coordinator simulation distress intake payload (DEC-03, Blocker 4). Requires COORDINATOR role,
+        simulation:create permission, active region assignment, SessionCookie, and CsrfHeader; isSimulated is strictly true.
+        Does not grant public simulated intake, simulated read, or simulated mutation rights.
+      required: [clientSubmissionId, regionId, districtId, categoryCode, affectedCount, urgencyLevel, isSimulated]
+      properties:
+        clientSubmissionId: { type: string, format: uuid }
+        regionId: { type: string, format: uuid }
+        districtId: { type: string, format: uuid }
+        localityId: { type: [string, "null"], format: uuid }
+        isSimulated: { type: boolean, enum: [true] }
+        categoryCode:
+          type: string
+          enum: [EVACUATION, MEDICAL, DRINKING_WATER, FOOD_SUPPLIES, INFANT_CARE, ELDERLY_ASSISTANCE, MOBILITY_ASSISTANCE, OTHER]
+        affectedCount: { type: integer, minimum: 1, maximum: 500 }
+        waterDepthCm: { type: [integer, "null"], minimum: 0, maximum: 2000 }
+        hasMedicalNeed: { type: boolean, default: false }
+        hasInfant: { type: boolean, default: false }
+        hasElderly: { type: boolean, default: false }
+        hasMobilityNeed: { type: boolean, default: false }
+        urgencyLevel: { type: string, enum: [LOW, MODERATE, HIGH, CRITICAL] }
+        addressText: { type: [string, "null"], minLength: 3, maxLength: 500 }
+        landmarkText: { type: [string, "null"], minLength: 2, maxLength: 255 }
+        location:
+          oneOf:
+            - $ref: "#/components/schemas/GeoPoint"
+            - type: "null"
+        contactPhone: { type: [string, "null"], maxLength: 20 }
+        contactName: { type: [string, "null"], maxLength: 120 }
+        notes: { type: [string, "null"], maxLength: 1000 }
+      anyOf:
+        - required: [addressText]
+          properties:
+            addressText: { type: string, minLength: 3, maxLength: 500 }
+        - required: [landmarkText]
+          properties:
+            landmarkText: { type: string, minLength: 2, maxLength: 255 }
+        - required: [location]
+          properties:
+            location: { $ref: "#/components/schemas/GeoPoint" }
+
+    SealedIdempotencyEnvelope:
+      type: object
+      description: >
+        Server-side AES-256-GCM envelope stored serialized in idempotency_records.sealed_response_ciphertext when
+        response_body_json IS NULL (Blocker 3, Blocker 5). Never exposed over HTTP.
+      required: [v, alg, ivB64u, tagB64u, ciphertextB64u, aadBindingHash]
+      properties:
+        v: { type: integer, enum: [1] }
+        alg: { type: string, enum: [AES-256-GCM] }
+        ivB64u: { type: string, pattern: "^[A-Za-z0-9_-]{16}$" }
+        tagB64u: { type: string, pattern: "^[A-Za-z0-9_-]{22}$" }
+        ciphertextB64u: { type: string, pattern: "^[A-Za-z0-9_-]+$" }
+        aadBindingHash:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: 64-char lowercase hex SHA-256 digest computed strictly over exact canonical UTF-8 AAD bytes.
+
+    DistressCreateResponse:
+      type: object
+      description: Initial 201 receipt or AES-256-GCM decrypted 201 sealed replay receipt (OA-10, API-F02).
+      required: [requestId, referenceCode, trackingSecret, status, isSimulated, serverReceivedAt, expiresAt]
+      properties:
+        requestId: { type: string, format: uuid }
+        referenceCode: { type: string }
+        trackingSecret: { type: string }
+        status: { type: string }
+        isSimulated: { type: boolean }
+        serverReceivedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+
+    DistressCreateReplayUnsealedResponse:
+      type: object
+      description: Returned on idempotent replay when X-Idempotency-Seal-Key is absent or omitted at intake; never exposes plaintext trackingSecret (OA-10, API-F02).
+      required: [requestId, referenceCode, status, secretReplayUnavailable]
+      properties:
+        requestId: { type: string, format: uuid }
+        referenceCode: { type: string }
+        status: { type: string }
+        secretReplayUnavailable: { type: boolean, enum: [true] }
+
+    DistressTrackRequest:
+      type: object
+      required: [referenceCode, trackingSecret]
+      properties:
+        referenceCode: { type: string, minLength: 6, maxLength: 32 }
+        trackingSecret: { type: string, minLength: 16, maxLength: 128 }
+
+    DistressTrackRedactedResponse:
+      type: object
+      required: [requestId, referenceCode, status, isSimulated, categoryCode, effectiveUrgencyLevel, effectiveAffectedCount, regionName, districtName, locationSummary, assignmentStatusSummary, appendHistory, createdAt, updatedAt]
+      properties:
+        requestId: { type: string, format: uuid }
+        referenceCode: { type: string }
+        status: { type: string }
+        isSimulated: { type: boolean }
+        categoryCode: { type: string }
+        effectiveUrgencyLevel: { type: string, enum: [LOW, MODERATE, HIGH, CRITICAL] }
+        effectiveAffectedCount: { type: integer }
+        effectiveWaterDepthCm: { type: [integer, "null"] }
+        regionName: { type: string }
+        districtName: { type: string }
+        locationSummary: { type: string }
+        assignmentStatusSummary: { type: string, enum: [UNASSIGNED, ASSIGNED, ACCEPTED, IN_PROGRESS, COMPLETED] }
+        appendHistory:
+          type: array
+          items:
+            type: object
+            required: [sequenceNo, actorType, updateNote, affectedCountDelta, resultingEffectiveCount, createdAt]
+            properties:
+              sequenceNo: { type: integer }
+              actorType: { type: string, enum: [GUEST_TOKEN, COORDINATOR, SYSTEM_WORKER] }
+              updateNote: { type: [string, "null"] }
+              affectedCountDelta: { type: integer }
+              resultingEffectiveCount: { type: integer }
+              createdAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    GuestDistressAppendBody:
+      type: object
+      required: [actorMode, clientUpdateId, referenceCode, updateNote]
+      properties:
+        actorMode: { type: string, enum: [GUEST] }
+        clientUpdateId: { type: string, format: uuid }
+        referenceCode: { type: string, minLength: 6, maxLength: 32 }
+        updateNote: { type: string, minLength: 2, maxLength: 1000 }
+        affectedCountDelta: { type: integer, minimum: -50, maximum: 50, default: 0 }
+        updatedWaterDepthCm: { type: integer, minimum: 0, maximum: 2000 }
+        updatedUrgency: { type: string, enum: [LOW, MODERATE, HIGH, CRITICAL] }
+
+    CoordinatorDistressAppendBody:
+      type: object
+      required: [actorMode, clientUpdateId, updateNote]
+      properties:
+        actorMode: { type: string, enum: [COORDINATOR] }
+        clientUpdateId: { type: string, format: uuid }
+        updateNote: { type: string, minLength: 2, maxLength: 1000 }
+        affectedCountDelta: { type: integer, minimum: -50, maximum: 50, default: 0 }
+        updatedWaterDepthCm: { type: integer, minimum: 0, maximum: 2000 }
+        updatedUrgency: { type: string, enum: [LOW, MODERATE, HIGH, CRITICAL] }
+
+    DistressAppendRequest:
+      oneOf:
+        - $ref: "#/components/schemas/GuestDistressAppendBody"
+        - $ref: "#/components/schemas/CoordinatorDistressAppendBody"
+      discriminator:
+        propertyName: actorMode
+
+    DistressAppendResponse:
+      type: object
+      required: [updateId, distressRequestId, sequenceNo, effectiveAffectedCount, effectiveUrgencyLevel, createdAt]
+      properties:
+        updateId: { type: string, format: uuid }
+        distressRequestId: { type: string, format: uuid }
+        sequenceNo: { type: integer }
+        effectiveAffectedCount: { type: integer }
+        effectiveWaterDepthCm: { type: [integer, "null"] }
+        effectiveUrgencyLevel: { type: string, enum: [LOW, MODERATE, HIGH, CRITICAL] }
+        createdAt: { type: string, format: date-time }
+
+    CoordinatorDistressDetail:
+      type: object
+      required: [id, referenceCode, regionId, districtId, isSimulated, categoryCode, status, affectedCount, effectiveAffectedCount, urgencyLevel, effectiveUrgencyLevel, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        referenceCode: { type: string }
+        regionId: { type: string, format: uuid }
+        districtId: { type: string, format: uuid }
+        localityId: { type: [string, "null"], format: uuid }
+        isSimulated: { type: boolean }
+        categoryCode: { type: string }
+        status: { type: string }
+        affectedCount: { type: integer }
+        effectiveAffectedCount: { type: integer }
+        waterDepthCm: { type: [integer, "null"] }
+        effectiveWaterDepthCm: { type: [integer, "null"] }
+        urgencyLevel: { type: string }
+        effectiveUrgencyLevel: { type: string }
+        addressText: { type: [string, "null"] }
+        landmarkText: { type: [string, "null"] }
+        location: { type: ["object", "null"] }
+        contactPhone: { type: [string, "null"] }
+        contactName: { type: [string, "null"] }
+        notes: { type: [string, "null"] }
+        suggestedPriorityScore: { type: integer }
+        retentionAnchorAt: { type: [string, "null"], format: date-time }
+        anonymizedAt: { type: [string, "null"], format: date-time }
+        createdAt: { type: string, format: date-time }
+
+    RevokeTokenRequest:
+      type: object
+      required: [reissue]
+      properties:
+        reissue: { type: boolean }
+        reason: { type: string, maxLength: 300 }
+
+    RevokeTokenResponse:
+      type: object
+      required: [revoked, reissued]
+      properties:
+        revoked: { type: boolean }
+        reissued: { type: boolean }
+        newTrackingSecret: { type: [string, "null"] }
+        expiresAt: { type: [string, "null"], format: date-time }
+
+    IncidentCreateRequest:
+      type: object
+      required: [regionId, districtId, title, hazardCategory, distressRequestIds, isSimulated]
+      properties:
+        regionId: { type: string, format: uuid }
+        districtId: { type: string, format: uuid }
+        title: { type: string, minLength: 4, maxLength: 200 }
+        hazardCategory: { type: string, enum: [FLOOD, CYCLONE, STORM_SURGE, HEAVY_RAIN, OTHER] }
+        isSimulated: { type: boolean }
+        distressRequestIds:
+          type: array
+          minItems: 1
+          items: { type: string, format: uuid }
+
+    IncidentSummary:
+      type: object
+      required: [id, incidentCode, regionId, districtId, isSimulated, title, hazardCategory, status, suggestedPriorityScore, effectivePriorityScore, priorityBand, version]
+      properties:
+        id: { type: string, format: uuid }
+        incidentCode: { type: string }
+        regionId: { type: string, format: uuid }
+        districtId: { type: string, format: uuid }
+        isSimulated: { type: boolean }
+        title: { type: string }
+        hazardCategory: { type: string, enum: [FLOOD, CYCLONE, STORM_SURGE, HEAVY_RAIN, OTHER] }
+        status: { type: string, enum: [OPEN, VERIFIED, IN_PROGRESS, RESOLVED, CLOSED, INVALID, DUPLICATE_CLOSED] }
+        suggestedPriorityScore: { type: integer }
+        effectivePriorityScore: { type: integer }
+        priorityBand: { type: string, enum: [P1_CRITICAL, P2_HIGH, P3_MEDIUM, P4_LOW] }
+        resolvedAt: { type: [string, "null"], format: date-time }
+        closedAt: { type: [string, "null"], format: date-time }
+        version: { type: integer }
+
+    IncidentMutationAck:
+      type: object
+      description: >
+        Minimal non-read-channel acknowledgement returned on simulated incident mutations (POST /incidents with
+        isSimulated=true, PATCH /incidents/{incidentId}/status, POST /incidents/{incidentId}/verify on is_simulated=true
+        incidents) when the authorized mutating caller lacks simulation:read. Contains strictly id, status, and version
+        (additionalProperties: false) so mutations never disclose IncidentSummary read projections (AUD-FIN-01).
+      additionalProperties: false
+      required: [id, status, version]
+      properties:
+        id: { type: string, format: uuid }
+        status: { type: string, enum: [OPEN, VERIFIED, IN_PROGRESS, RESOLVED, CLOSED, INVALID, DUPLICATE_CLOSED] }
+        version: { type: integer, minimum: 1 }
+
+    IncidentStatusPatchRequest:
+      type: object
+      required: [status, version]
+      properties:
+        status: { type: string, enum: [OPEN, VERIFIED, IN_PROGRESS, RESOLVED, CLOSED, INVALID, DUPLICATE_CLOSED] }
+        version: { type: integer, minimum: 1 }
+        reasonCode: { type: string, maxLength: 60 }
+
+    IncidentVerifyRequest:
+      type: object
+      required: [verificationMethod]
+      properties:
+        verificationMethod: { type: string, minLength: 2, maxLength: 60 }
+        notes: { type: string, maxLength: 500 }
+
+    IncidentLinkRequest:
+      type: object
+      required: [distressRequestId]
+      properties:
+        distressRequestId: { type: string, format: uuid }
+
+    IncidentUnlinkRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason: { type: string, minLength: 5, maxLength: 500 }
+
+    DuplicateSuggestionItem:
+      type: object
+      required: [relatedIncidentId, relationshipType, similarityScore, suggestionStatus]
+      properties:
+        relatedIncidentId: { type: string, format: uuid }
+        relationshipType: { type: string, enum: [POTENTIAL_DUPLICATE, RELATED_CLUSTER] }
+        similarityScore: { type: number, minimum: 0, maximum: 1 }
+        suggestionStatus: { type: string, enum: [PENDING, CONFIRMED, DISMISSED] }
+
+    PriorityReviewRequest:
+      type: object
+      required: [overrideScore, overrideBand, overrideReason]
+      properties:
+        overrideScore: { type: integer, minimum: 0, maximum: 100 }
+        overrideBand: { type: string, enum: [P1_CRITICAL, P2_HIGH, P3_MEDIUM, P4_LOW] }
+        overrideReason: { type: string, minLength: 5, maxLength: 500 }
+
+    ResourceSummary:
+      type: object
+      required: [id, regionId, categoryId, isSimulated, name, resourceType, currentStatus, version]
+      properties:
+        id: { type: string, format: uuid }
+        regionId: { type: string, format: uuid }
+        categoryId: { type: string, format: uuid }
+        isSimulated: { type: boolean }
+        name: { type: string }
+        resourceType: { type: string, enum: [TEAM, VEHICLE, BOAT, EQUIPMENT] }
+        currentStatus: { type: string, enum: [AVAILABLE, ASSIGNED, MAINTENANCE, UNAVAILABLE] }
+        version: { type: integer }
+
+    ResourceCreateRequest:
+      type: object
+      required: [regionId, categoryId, name, resourceType, isSimulated]
+      properties:
+        regionId: { type: string, format: uuid }
+        categoryId: { type: string, format: uuid }
+        name: { type: string, minLength: 2, maxLength: 140 }
+        resourceType: { type: string, enum: [TEAM, VEHICLE, BOAT, EQUIPMENT] }
+        capabilities:
+          type: array
+          items: { type: string }
+        isSimulated: { type: boolean }
+
+    ResourcePatchRequest:
+      type: object
+      required: [version]
+      properties:
+        currentStatus: { type: string, enum: [AVAILABLE, MAINTENANCE, UNAVAILABLE] }
+        reason: { type: string, maxLength: 300 }
+        version: { type: integer, minimum: 1 }
+
+    TeamSummary:
+      type: object
+      required: [id, regionId, resourceId, isSimulated, teamName, teamLeadUserId, isActive]
+      properties:
+        id: { type: string, format: uuid }
+        regionId: { type: string, format: uuid }
+        resourceId: { type: string, format: uuid }
+        isSimulated: { type: boolean }
+        teamName: { type: string }
+        teamLeadUserId: { type: string, format: uuid }
+        isActive: { type: boolean }
+
+    TeamCreateRequest:
+      type: object
+      required: [regionId, resourceId, teamName, teamLeadUserId, memberUserIds, isSimulated]
+      properties:
+        regionId: { type: string, format: uuid }
+        resourceId: { type: string, format: uuid }
+        teamName: { type: string, minLength: 2, maxLength: 140 }
+        teamLeadUserId: { type: string, format: uuid }
+        memberUserIds:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: { type: string, format: uuid }
+        isSimulated: { type: boolean }
+
+    InventoryItemSummary:
+      type: object
+      required: [id, regionId, categoryId, isSimulated, itemName, unit, quantityOnHand, quantityReserved, quantityAvailable, version]
+      properties:
+        id: { type: string, format: uuid }
+        regionId: { type: string, format: uuid }
+        categoryId: { type: string, format: uuid }
+        isSimulated: { type: boolean }
+        itemName: { type: string }
+        unit: { type: string }
+        quantityOnHand: { type: integer, minimum: 0 }
+        quantityReserved: { type: integer, minimum: 0 }
+        quantityAvailable: { type: integer, minimum: 0 }
+        version: { type: integer }
+
+    InventoryItemCreateRequest:
+      type: object
+      required: [regionId, categoryId, itemName, unit, initialQuantityOnHand, isSimulated]
+      properties:
+        regionId: { type: string, format: uuid }
+        categoryId: { type: string, format: uuid }
+        itemName: { type: string, minLength: 2, maxLength: 120 }
+        unit: { type: string, minLength: 1, maxLength: 30 }
+        initialQuantityOnHand: { type: integer, minimum: 0 }
+        isSimulated: { type: boolean }
+
+    RestockMovementRequest:
+      type: object
+      required: [movementType, inventoryItemId, onHandDelta, reservedDelta]
+      properties:
+        movementType: { type: string, enum: [RESTOCK] }
+        inventoryItemId: { type: string, format: uuid }
+        onHandDelta: { type: integer, minimum: 1 }
+        reservedDelta: { type: integer, enum: [0] }
+        notes: { type: string, maxLength: 300 }
+
+    ReserveMovementRequest:
+      type: object
+      required: [movementType, inventoryItemId, assignmentId, onHandDelta, reservedDelta]
+      properties:
+        movementType: { type: string, enum: [RESERVE] }
+        inventoryItemId: { type: string, format: uuid }
+        assignmentId: { type: string, format: uuid }
+        onHandDelta: { type: integer, enum: [0] }
+        reservedDelta: { type: integer, minimum: 1 }
+        notes: { type: string, maxLength: 300 }
+
+    ReleaseMovementRequest:
+      type: object
+      required: [movementType, inventoryItemId, assignmentId, onHandDelta, reservedDelta]
+      properties:
+        movementType: { type: string, enum: [RELEASE] }
+        inventoryItemId: { type: string, format: uuid }
+        assignmentId: { type: string, format: uuid }
+        onHandDelta: { type: integer, enum: [0] }
+        reservedDelta: { type: integer, maximum: -1 }
+        notes: { type: string, maxLength: 300 }
+
+    DispatchMovementRequest:
+      type: object
+      required: [movementType, inventoryItemId, assignmentId, onHandDelta, reservedDelta]
+      properties:
+        movementType: { type: string, enum: [DISPATCH] }
+        inventoryItemId: { type: string, format: uuid }
+        assignmentId: { type: string, format: uuid }
+        onHandDelta: { type: integer, maximum: -1 }
+        reservedDelta: { type: integer, maximum: 0 }
+        notes: { type: string, maxLength: 300 }
+
+    ReturnMovementRequest:
+      type: object
+      required: [movementType, inventoryItemId, onHandDelta, reservedDelta]
+      properties:
+        movementType: { type: string, enum: [RETURN] }
+        inventoryItemId: { type: string, format: uuid }
+        assignmentId: { type: string, format: uuid }
+        onHandDelta: { type: integer, minimum: 1 }
+        reservedDelta: { type: integer, enum: [0] }
+        notes: { type: string, maxLength: 300 }
+
+    AdjustmentMovementRequest:
+      type: object
+      required: [movementType, inventoryItemId, onHandDelta, reservedDelta, notes]
+      properties:
+        movementType: { type: string, enum: [ADJUSTMENT] }
+        inventoryItemId: { type: string, format: uuid }
+        onHandDelta: { type: integer }
+        reservedDelta: { type: integer }
+        notes: { type: string, minLength: 5, maxLength: 300 }
+
+    InventoryMovementRequest:
+      oneOf:
+        - $ref: "#/components/schemas/RestockMovementRequest"
+        - $ref: "#/components/schemas/ReserveMovementRequest"
+        - $ref: "#/components/schemas/ReleaseMovementRequest"
+        - $ref: "#/components/schemas/DispatchMovementRequest"
+        - $ref: "#/components/schemas/ReturnMovementRequest"
+        - $ref: "#/components/schemas/AdjustmentMovementRequest"
+      discriminator:
+        propertyName: movementType
+
+    InventoryMovementResponse:
+      type: object
+      required: [movementId, inventoryItemId, movementType, onHandDelta, reservedDelta, quantityOnHand, quantityReserved, quantityAvailable, createdAt]
+      properties:
+        movementId: { type: string, format: uuid }
+        inventoryItemId: { type: string, format: uuid }
+        movementType: { type: string, enum: [RESTOCK, RESERVE, RELEASE, DISPATCH, RETURN, ADJUSTMENT] }
+        onHandDelta: { type: integer }
+        reservedDelta: { type: integer }
+        quantityOnHand: { type: integer, minimum: 0 }
+        quantityReserved: { type: integer, minimum: 0 }
+        quantityAvailable: { type: integer, minimum: 0 }
+        createdAt: { type: string, format: date-time }
+
+    AssignmentCreateRequest:
+      type: object
+      required: [incidentId, resourceId, instructions, memberUserIds, isSimulated]
+      properties:
+        incidentId: { type: string, format: uuid }
+        resourceId: { type: string, format: uuid }
+        instructions: { type: string, minLength: 5, maxLength: 1000 }
+        memberUserIds:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: { type: string, format: uuid }
+        isSimulated: { type: boolean }
+
+    AssignmentSummary:
+      type: object
+      required: [id, incidentId, regionId, isSimulated, status, instructions, priorityBand, version]
+      properties:
+        id: { type: string, format: uuid }
+        incidentId: { type: string, format: uuid }
+        regionId: { type: string, format: uuid }
+        resourceId: { type: [string, "null"], format: uuid }
+        isSimulated: { type: boolean }
+        status: { type: string, enum: [CREATED, ASSIGNED, ACCEPTED, IN_PROGRESS, COMPLETED, DECLINED, CANCELLED, REASSIGNED] }
+        instructions: { type: string }
+        priorityBand: { type: string, enum: [P1_CRITICAL, P2_HIGH, P3_MEDIUM, P4_LOW] }
+        version: { type: integer }
+
+    AssignmentActionRequest:
+      type: object
+      required: [version]
+      properties:
+        version: { type: integer, minimum: 1 }
+        reason: { type: string, maxLength: 500 }
+
+    AssignmentReassignRequest:
+      type: object
+      required: [version, newResourceId, newMemberUserIds, reason]
+      properties:
+        version: { type: integer, minimum: 1 }
+        newResourceId: { type: string, format: uuid }
+        newMemberUserIds:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: { type: string, format: uuid }
+        reason: { type: string, minLength: 5, maxLength: 500 }
+
+    AssignmentStatusPatchRequest:
+      type: object
+      required: [status, version]
+      properties:
+        status: { type: string, enum: [IN_PROGRESS] }
+        version: { type: integer, minimum: 1 }
+
+    FieldUpdateRequest:
+      type: object
+      required: [clientUpdateId, progressNote, clientRecordedAt]
+      properties:
+        clientUpdateId: { type: string, format: uuid }
+        reportedStatus: { type: string, enum: [ACCEPTED, IN_PROGRESS] }
+        progressNote: { type: string, minLength: 2, maxLength: 1000 }
+        clientRecordedAt: { type: string, format: date-time }
+
+    FieldUpdateResponse:
+      type: object
+      required: [fieldUpdateId, assignmentId, syncConflictStatus, serverReceivedAt]
+      properties:
+        fieldUpdateId: { type: string, format: uuid }
+        assignmentId: { type: string, format: uuid }
+        syncConflictStatus: { type: string, enum: [NONE, PRESERVED_FOR_REVIEW, REVIEW_RESOLVED] }
+        serverReceivedAt: { type: string, format: date-time }
+
+    AssignmentCompleteRequest:
+      type: object
+      required: [version, summary, householdOutcomes]
+      properties:
+        version: { type: integer, minimum: 1 }
+        summary: { type: string, minLength: 5, maxLength: 1000 }
+        householdOutcomes:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            required: [distressRequestId, outcomeStatus]
+            properties:
+              distressRequestId: { type: string, format: uuid }
+              outcomeStatus: { type: string, enum: [ASSISTED, PARTIAL, UNABLE_TO_LOCATE, REFUSED, REFERRED] }
+              outcomeNotes: { type: string, maxLength: 500 }
+
+    NotificationRedactedPayload:
+      type: object
+      description: Strictly redacted notification/SSE payload (Add #6); zero raw PII or secrets.
+      required: [summaryText]
+      properties:
+        entityType: { type: string, enum: [ALERT, DISTRESS_REQUEST, INCIDENT, ASSIGNMENT, VOLUNTEER] }
+        entityId: { type: string, format: uuid }
+        newStatus: { type: string }
+        summaryText: { type: string, maxLength: 300 }
+
+    NotificationItem:
+      type: object
+      required: [id, eventSeq, regionId, channel, eventType, isSimulated, payload, readAt, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        eventSeq: { type: integer }
+        regionId: { type: string, format: uuid }
+        channel: { type: string, enum: [IN_APP] }
+        eventType: { type: string }
+        isSimulated: { type: boolean }
+        payload: { $ref: "#/components/schemas/NotificationRedactedPayload" }
+        readAt: { type: [string, "null"], format: date-time }
+        createdAt: { type: string, format: date-time }
+
+    SsePollResponse:
+      type: object
+      required: [events, latestEventSeq, resyncRequired]
+      properties:
+        events:
+          type: array
+          items:
+            type: object
+            required: [eventSeq, eventType, regionId, isSimulated, payload, createdAt]
+            properties:
+              eventSeq: { type: integer }
+              eventType: { type: string }
+              regionId: { type: string, format: uuid }
+              isSimulated: { type: boolean }
+              payload: { $ref: "#/components/schemas/NotificationRedactedPayload" }
+              createdAt: { type: string, format: date-time }
+        latestEventSeq: { type: integer }
+        resyncRequired: { type: boolean }
+
+    AnalyticsOverviewResponse:
+      type: object
+      required: [includeSimulated, totalDistressRequests, activeIncidents, priorityDistribution, assignmentProgress, resourceAvailability]
+      properties:
+        includeSimulated: { type: boolean }
+        totalDistressRequests: { type: integer }
+        activeIncidents: { type: integer }
+        priorityDistribution: { type: object, additionalProperties: { type: integer } }
+        assignmentProgress: { type: object, additionalProperties: { type: integer } }
+        resourceAvailability: { type: object, additionalProperties: { type: integer } }
+
+    AdminUserSummary:
+      type: object
+      description: Admin user listing schema (OA-02); omits CSRF, session, and password fields.
+      required: [userId, fullName, accountStatus, roleCode, regionIds, createdAt]
+      properties:
+        userId: { type: string, format: uuid }
+        fullName: { type: string }
+        email: { type: [string, "null"], format: email }
+        phone: { type: [string, "null"] }
+        accountStatus: { type: string, enum: [ACTIVE, SUSPENDED, DEACTIVATED] }
+        roleCode: { type: string, enum: [CITIZEN, VOLUNTEER, COORDINATOR, FIELD_RESPONDER, ADMINISTRATOR] }
+        regionIds:
+          type: array
+          items: { type: string, format: uuid }
+        agencyName: { type: [string, "null"] }
+        designation: { type: [string, "null"] }
+        createdAt: { type: string, format: date-time }
+
+    AdminUserCreateRequest:
+      type: object
+      required: [fullName, email, password, roleCode, regionIds, agencyName, designation]
+      properties:
+        fullName: { type: string, minLength: 2, maxLength: 150 }
+        email: { type: string, format: email }
+        phone: { type: string, maxLength: 20 }
+        password: { type: string, minLength: 12, maxLength: 128 }
+        roleCode: { type: string, enum: [COORDINATOR, FIELD_RESPONDER, ADMINISTRATOR] }
+        regionIds:
+          type: array
+          minItems: 1
+          items: { type: string, format: uuid }
+        agencyName: { type: string, minLength: 2, maxLength: 120 }
+        designation: { type: string, minLength: 2, maxLength: 100 }
+
+    AdminUserCreateResponse:
+      type: object
+      description: Provisioning response (OA-02); does not create or expose a session or CSRF token.
+      required: [user, sessionCreated]
+      properties:
+        user: { $ref: "#/components/schemas/AdminUserSummary" }
+        sessionCreated: { type: boolean, enum: [false] }
+
+    AdminUserPatchRequest:
+      type: object
+      properties:
+        accountStatus: { type: string, enum: [ACTIVE, SUSPENDED, DEACTIVATED] }
+        roleCode: { type: string, enum: [VOLUNTEER, COORDINATOR, FIELD_RESPONDER, ADMINISTRATOR] }
+
+    RegionAssignmentCreateRequest:
+      type: object
+      required: [userId, regionId]
+      properties:
+        userId: { type: string, format: uuid }
+        regionId: { type: string, format: uuid }
+        districtId: { type: string, format: uuid }
+
+    AuditLogItem:
+      type: object
+      required: [id, eventId, aggregateType, aggregateId, actorType, actorRole, actionCode, metadata, correlationId, occurredAt]
+      properties:
+        id: { type: integer }
+        eventId: { type: string, format: uuid }
+        aggregateType: { type: string }
+        aggregateId: { type: string, format: uuid }
+        actorType: { type: string, enum: [GUEST_TOKEN, CITIZEN_PUBLIC, STAFF_USER, SYSTEM_WORKER] }
+        actorUserId: { type: [string, "null"], format: uuid }
+        actorTokenId: { type: [string, "null"], format: uuid }
+        actorRole: { type: string }
+        regionId: { type: [string, "null"], format: uuid }
+        actionCode: { type: string }
+        metadata:
+          type: object
+          description: Redacted non-PII audit summary (Add #7).
+          properties:
+            fromStatus: { type: string }
+            toStatus: { type: string }
+            reasonCode: { type: string }
+            isSimulated: { type: boolean }
+        correlationId: { type: string, format: uuid }
+        occurredAt: { type: string, format: date-time }
+
+    DlqJobSummary:
+      type: object
+      description: Redacted dead-letter job summary (Add #7); omits raw PII payloads.
+      required: [id, jobType, status, attempts, maxAttempts, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        jobType: { type: string }
+        status: { type: string, enum: [DEAD_LETTER] }
+        attempts: { type: integer }
+        maxAttempts: { type: integer }
+        lastErrorCode: { type: [string, "null"] }
+        createdAt: { type: string, format: date-time }
+
+    SimulationPurgeDryRunRequest:
+      type: object
+      required: [dryRun]
+      properties:
+        dryRun: { type: boolean, enum: [true] }
+        regionId: { type: string, format: uuid }
+
+    SimulationPurgeExecuteRequest:
+      type: object
+      required: [dryRun, confirmationPhrase]
+      properties:
+        dryRun: { type: boolean, enum: [false] }
+        confirmationPhrase: { type: string, enum: ["PURGE SIMULATED DATA"] }
+        regionId: { type: string, format: uuid }
+
+    SimulationPurgeRequest:
+      oneOf:
+        - $ref: "#/components/schemas/SimulationPurgeDryRunRequest"
+        - $ref: "#/components/schemas/SimulationPurgeExecuteRequest"
+
+    SimulationPurgeDryRunResponse:
+      type: object
+      required: [dryRun, scope, deletedCountsByTable, realOperationalRowsAffected, auditEventId]
+      properties:
+        dryRun: { type: boolean, enum: [true] }
+        scope: { type: string, enum: [GLOBAL, SINGLE_REGION] }
+        deletedCountsByTable:
+          type: object
+          additionalProperties: { type: integer }
+        realOperationalRowsAffected: { type: integer, enum: [0] }
+        auditEventId: { type: ["null"] }
+
+    SimulationPurgeExecuteResponse:
+      type: object
+      required: [dryRun, scope, deletedCountsByTable, realOperationalRowsAffected, auditEventId]
+      properties:
+        dryRun: { type: boolean, enum: [false] }
+        scope: { type: string, enum: [GLOBAL, SINGLE_REGION] }
+        deletedCountsByTable:
+          type: object
+          additionalProperties: { type: integer }
+        realOperationalRowsAffected: { type: integer, enum: [0] }
+        auditEventId: { type: string, format: uuid }
+
+    SimulationPurgeResponse:
+      oneOf:
+        - $ref: "#/components/schemas/SimulationPurgeDryRunResponse"
+        - $ref: "#/components/schemas/SimulationPurgeExecuteResponse"
+
+    SystemConfigResponse:
+      type: object
+      required: [AI_ENABLED, SMS_ENABLED, SHELTER_STALE_HOURS, PII_RETENTION_DAYS]
+      properties:
+        AI_ENABLED: { type: boolean }
+        SMS_ENABLED: { type: boolean }
+        SHELTER_STALE_HOURS: { type: integer }
+        PII_RETENTION_DAYS: { type: integer }
+
+    SystemConfigPatchRequest:
+      type: object
+      properties:
+        SHELTER_STALE_HOURS: { type: integer, minimum: 1, maximum: 72 }
+        PII_RETENTION_DAYS: { type: integer, minimum: 30, maximum: 3650 }
+
+  responses:
+    ErrorResponse:
+      description: Standardized ORBITRA error envelope
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+    PayloadTooLargeResponse:
+      description: PAYLOAD_TOO_LARGE — JSON request body exceeds the strict 64 KB (65536 bytes) maximum limit (API-F04)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorEnvelope" }
+
+paths:
+  /health/live:
+    get:
+      operationId: getHealthLive
+      tags: [Health]
+      summary: Liveness check (minimal redacted response)
+      x-auth-required: false
+      x-caller-type: PUBLIC
+      x-required-roles: []
+      x-authorization-scope: PUBLIC
+      responses:
+        "200":
+          description: Process alive
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HealthResponse" }
+
+  /health/ready:
+    get:
+      operationId: getHealthReady
+      tags: [Health]
+      summary: Readiness check (PostgreSQL + PostGIS + worker status, no sensitive info)
+      x-auth-required: false
+      x-caller-type: PUBLIC
+      x-required-roles: []
+      x-authorization-scope: PUBLIC
+      responses:
+        "200":
+          description: System ready
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/HealthResponse" }
+        "503": { $ref: "#/components/responses/ErrorResponse" }
+
+  /auth/login:
+    post:
+      operationId: authLogin
+      tags: [Auth]
+      summary: Staff or volunteer login (sets HttpOnly Secure SameSite=Lax orb_sid + returns CSRF token)
+      x-auth-required: false
+      x-caller-type: PUBLIC
+      x-required-roles: []
+      x-eligible-target-roles: [VOLUNTEER, COORDINATOR, FIELD_RESPONDER, ADMINISTRATOR]
+      x-authorization-scope: PUBLIC
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginRequest" }
+      responses:
+        "200":
+          description: Authenticated session metadata + CSRF token
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionInfoResponse" }
+        "401": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+        "429": { $ref: "#/components/responses/ErrorResponse" }
+
+  /auth/logout:
+    post:
+      operationId: authLogout
+      tags: [Auth]
+      summary: Revoke current session
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [VOLUNTEER, COORDINATOR, FIELD_RESPONDER, ADMINISTRATOR]
+      x-required-permissions: []
+      x-authorization-scope: SELF
+      responses:
+        "204": { description: Session revoked }
+        "401": { $ref: "#/components/responses/ErrorResponse" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+
+  /auth/session:
+    get:
+      operationId: getAuthSession
+      tags: [Auth]
+      summary: Inspect current authenticated session
+      security:
+        - SessionCookie: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [VOLUNTEER, COORDINATOR, FIELD_RESPONDER, ADMINISTRATOR]
+      x-required-permissions: []
+      x-authorization-scope: SELF
+      responses:
+        "200":
+          description: Active session info
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionInfoResponse" }
+        "401": { $ref: "#/components/responses/ErrorResponse" }
+
+  /auth/password/forgot:
+    post:
+      operationId: authPasswordForgot
+      tags: [Auth]
+      summary: Request password recovery (anti-enumeration generic 202)
+      x-auth-required: false
+      x-caller-type: PUBLIC
+      x-required-roles: []
+      x-eligible-target-roles: [VOLUNTEER, COORDINATOR, FIELD_RESPONDER, ADMINISTRATOR]
+      x-authorization-scope: PUBLIC
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PasswordForgotRequest" }
+      responses:
+        "202":
+          description: Generic recovery acknowledgement
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PasswordForgotResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+        "429": { $ref: "#/components/responses/ErrorResponse" }
+
+  /auth/password/reset:
+    post:
+      operationId: authPasswordReset
+      tags: [Auth]
+      summary: Complete password reset and revoke all active sessions
+      x-auth-required: false
+      x-caller-type: PUBLIC
+      x-required-roles: []
+      x-eligible-target-roles: [VOLUNTEER, COORDINATOR, FIELD_RESPONDER, ADMINISTRATOR]
+      x-authorization-scope: PUBLIC
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PasswordResetRequest" }
+      responses:
+        "200":
+          description: Password updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GenericMessageResponse" }
+        "400": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+        "429": { $ref: "#/components/responses/ErrorResponse" }
+
+  /volunteers/register:
+    post:
+      operationId: registerVolunteer
+      tags: [Volunteers]
+      summary: Register as volunteer (enters REGISTERED/PENDING_VERIFICATION)
+      x-auth-required: false
+      x-caller-type: PUBLIC
+      x-required-roles: []
+      x-target-account-role: VOLUNTEER
+      x-authorization-scope: PUBLIC
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/VolunteerRegisterRequest" }
+      responses:
+        "201":
+          description: Volunteer registered pending staff verification
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VolunteerProfileResponse" }
+        "400": { $ref: "#/components/responses/ErrorResponse" }
+        "409": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+        "429": { $ref: "#/components/responses/ErrorResponse" }
+
+  /volunteers/me:
+    get:
+      operationId: getVolunteerSelf
+      tags: [Volunteers]
+      summary: View own volunteer profile and verification status
+      security:
+        - SessionCookie: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [VOLUNTEER]
+      x-required-permissions: []
+      x-authorization-scope: SELF
+      responses:
+        "200":
+          description: Volunteer profile
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VolunteerProfileResponse" }
+        "401": { $ref: "#/components/responses/ErrorResponse" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+    patch:
+      operationId: patchVolunteerSelf
+      tags: [Volunteers]
+      summary: Update own volunteer skills and availability
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [VOLUNTEER]
+      x-required-permissions: []
+      x-authorization-scope: SELF
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/VolunteerPatchRequest" }
+      responses:
+        "200":
+          description: Updated volunteer profile
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VolunteerProfileResponse" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+
+  /volunteers/opportunities:
+    get:
+      operationId: listVolunteerOpportunities
+      tags: [Volunteers]
+      summary: List approved regional volunteer opportunities (VERIFIED volunteers only)
+      security:
+        - SessionCookie: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [VOLUNTEER, COORDINATOR, ADMINISTRATOR]
+      x-required-permissions: [volunteers:read_opportunities]
+      x-authorization-scope: VOLUNTEER_VERIFIED_REGION_SCOPED
+      x-volunteer-verified-required: true
+      parameters:
+        - $ref: "#/components/parameters/CursorParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: Paginated opportunities
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, pagination]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/VolunteerOpportunityItem" }
+                  pagination: { $ref: "#/components/schemas/PaginationMeta" }
+        "401": { $ref: "#/components/responses/ErrorResponse" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+
+  /coordinator/volunteers/{userId}/verify:
+    post:
+      operationId: verifyVolunteer
+      tags: [Volunteers]
+      summary: Verify, reject, or suspend volunteer within assigned region
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR, ADMINISTRATOR]
+      x-required-permissions: [volunteers:review]
+      x-authorization-scope: REGION_SCOPED
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/VolunteerVerifyRequest" }
+      responses:
+        "200":
+          description: Volunteer lifecycle updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VolunteerProfileResponse" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "404": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+
+  /regions:
+    get:
+      operationId: listRegions
+      tags: [Regions]
+      summary: List active regions
+      x-auth-required: false
+      x-caller-type: PUBLIC
+      x-required-roles: []
+      x-authorization-scope: PUBLIC
+      responses:
+        "200":
+          description: Regions list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/RegionSummary" }
+    post:
+      operationId: createRegion
+      tags: [Regions]
+      summary: Create region (Administrator only)
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [ADMINISTRATOR]
+      x-required-permissions: [admin:regions_manage]
+      x-authorization-scope: GLOBAL_ADMIN
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RegionCreateRequest" }
+      responses:
+        "201":
+          description: Region created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegionSummary" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "409": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+
+  /regions/{regionId}:
+    get:
+      operationId: getRegion
+      tags: [Regions]
+      summary: Get region details
+      x-auth-required: false
+      x-caller-type: PUBLIC
+      x-required-roles: []
+      x-authorization-scope: PUBLIC
+      parameters:
+        - name: regionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Region metadata
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegionSummary" }
+        "404": { $ref: "#/components/responses/ErrorResponse" }
+    patch:
+      operationId: patchRegion
+      tags: [Regions]
+      summary: Update region configuration (Administrator only)
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [ADMINISTRATOR]
+      x-required-permissions: [admin:regions_manage]
+      x-authorization-scope: GLOBAL_ADMIN
+      parameters:
+        - name: regionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RegionPatchRequest" }
+      responses:
+        "200":
+          description: Region updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegionSummary" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "404": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+
+  /regions/{regionId}/districts:
+    get:
+      operationId: listRegionDistricts
+      tags: [Regions]
+      summary: List districts within region
+      x-auth-required: false
+      x-caller-type: PUBLIC
+      x-required-roles: []
+      x-authorization-scope: PUBLIC
+      parameters:
+        - name: regionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Districts list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/DistrictSummary" }
+        "404": { $ref: "#/components/responses/ErrorResponse" }
+
+  /preparedness/guides:
+    get:
+      operationId: listPublicPreparednessGuides
+      tags: [Preparedness]
+      summary: List strictly reviewed preparedness guides and checklists (OA-05)
+      x-auth-required: false
+      x-caller-type: PUBLIC
+      x-required-roles: []
+      x-authorization-scope: PUBLIC
+      parameters:
+        - name: lang
+          in: query
+          schema: { type: string, enum: [ta, en, hi, te, ml, kn] }
+      responses:
+        "200":
+          description: Reviewed guides and checklists
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/PreparednessGuideItem" }
+    post:
+      operationId: createPreparednessGuide
+      tags: [Preparedness]
+      summary: Create preparedness guide
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR, ADMINISTRATOR]
+      x-required-permissions: [preparedness:manage]
+      x-authorization-scope: ADMIN_OR_PERMITTED_COORDINATOR
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PreparednessGuideCreateRequest" }
+      responses:
+        "201":
+          description: Guide created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PreparednessGuideItem" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+
+  /preparedness/contacts:
+    get:
+      operationId: listPreparednessContacts
+      tags: [Preparedness]
+      summary: List regional emergency contacts (Phase 4 backend)
+      x-auth-required: false
+      x-caller-type: PUBLIC
+      x-required-roles: []
+      x-authorization-scope: PUBLIC
+      parameters:
+        - name: regionId
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Emergency contacts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/EmergencyContactItem" }
+
+  /audio-clips:
+    get:
+      operationId: listPublicAudioClips
+      tags: [Preparedness]
+      summary: List bounded prerecorded reviewed non-simulated clips for public/published content only (OA-05, DEC-07)
+      x-auth-required: false
+      x-caller-type: PUBLIC
+      x-required-roles: []
+      x-authorization-scope: PUBLIC
+      parameters:
+        - name: lang
+          in: query
+          schema: { type: string, enum: [ta, en, hi, te, ml, kn] }
+      responses:
+        "200":
+          description: Bounded reviewed non-simulated audio clips
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/PublicAudioClipItem" }
+
+  /shelters:
+    get:
+      operationId: listShelters
+      tags: [Shelters]
+      summary: List regional shelters with operational status and freshness state
+      x-auth-required: false
+      x-caller-type: PUBLIC
+      x-required-roles: []
+      x-authorization-scope: PUBLIC
+      parameters:
+        - name: regionId
+          in: query
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: "#/components/parameters/CursorParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: Paginated shelters
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, pagination]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/ShelterSummary" }
+                  pagination: { $ref: "#/components/schemas/PaginationMeta" }
+    post:
+      operationId: createShelter
+      tags: [Shelters]
+      summary: Create regional shelter
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR, ADMINISTRATOR]
+      x-required-permissions: [shelters:manage]
+      x-authorization-scope: REGION_SCOPED
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ShelterCreateRequest" }
+      responses:
+        "201":
+          description: Shelter created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ShelterSummary" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+
+  /shelters/{shelterId}/status:
+    patch:
+      operationId: updateShelterStatus
+      tags: [Shelters]
+      summary: Update shelter operational status and capacity (region-scoped)
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [VOLUNTEER, COORDINATOR, ADMINISTRATOR]
+      x-required-permissions: [shelters:update_status]
+      x-authorization-scope: VOLUNTEER_VERIFIED_REGION_SCOPED
+      x-volunteer-verified-required: true
+      parameters:
+        - name: shelterId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ShelterStatusPatchRequest" }
+      responses:
+        "200":
+          description: Updated shelter status
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ShelterSummary" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "404": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+
+  /alerts:
+    get:
+      operationId: listPublicAlerts
+      tags: [Alerts]
+      summary: Public endpoint returning strictly PUBLISHED non-simulated alerts & human-reviewed translations (OA-06, OA-08)
+      x-auth-required: false
+      x-caller-type: PUBLIC
+      x-required-roles: []
+      x-authorization-scope: PUBLIC
+      parameters:
+        - name: regionId
+          in: query
+          schema: { type: string, format: uuid }
+        - name: lang
+          in: query
+          schema: { type: string, enum: [ta, en, hi, te, ml, kn] }
+        - $ref: "#/components/parameters/CursorParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: Published non-simulated alerts
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, pagination]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/PublicAlertSummary" }
+                  pagination: { $ref: "#/components/schemas/PaginationMeta" }
+    post:
+      operationId: createAlertDraft
+      tags: [Alerts]
+      summary: Author draft operational or simulated alert (Coordinator)
+      description: >
+        Requires alerts:author, active region assignment, and CsrfHeader. Authoring a simulated alert (isSimulated=true)
+        additionally enforces simulation:create (COORDINATOR-scoped; ADMINISTRATOR denied simulation:create).
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR, ADMINISTRATOR]
+      x-required-permissions: [alerts:author]
+      x-conditional-simulation-permissions:
+        whenIsSimulatedTrue: [simulation:create]
+      x-authorization-scope: REGION_SCOPED
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AlertCreateRequest" }
+      responses:
+        "201":
+          description: Alert created in DRAFT status
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StaffAlertDetail" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+
+  /alerts/{alertId}:
+    get:
+      operationId: getPublicAlert
+      tags: [Alerts]
+      summary: Public single-alert view (PUBLISHED non-simulated alerts only; 404 otherwise)
+      x-auth-required: false
+      x-caller-type: PUBLIC
+      x-required-roles: []
+      x-authorization-scope: PUBLIC
+      parameters:
+        - name: alertId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Published non-simulated alert details
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PublicAlertSummary" }
+        "404": { $ref: "#/components/responses/ErrorResponse" }
+    patch:
+      operationId: patchAlertDraft
+      tags: [Alerts]
+      summary: Update draft/pre-published alert within assigned region (version-checked)
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR, ADMINISTRATOR]
+      x-required-permissions: [alerts:author]
+      x-authorization-scope: REGION_SCOPED
+      parameters:
+        - name: alertId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AlertPatchRequest" }
+      responses:
+        "200":
+          description: Alert updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StaffAlertDetail" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "404": { $ref: "#/components/responses/ErrorResponse" }
+        "409": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+
+  /coordinator/alerts:
+    get:
+      operationId: listStaffAlerts
+      tags: [Alerts]
+      summary: Staff alert lifecycle list scoped to assigned region(s)
+      security:
+        - SessionCookie: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR, ADMINISTRATOR]
+      x-required-permissions: [alerts:author]
+      x-authorization-scope: REGION_SCOPED
+      parameters:
+        - $ref: "#/components/parameters/IncludeSimulatedParam"
+        - $ref: "#/components/parameters/CursorParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: Staff alert lifecycle records
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, pagination]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/StaffAlertDetail" }
+                  pagination: { $ref: "#/components/schemas/PaginationMeta" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+
+  /coordinator/alerts/{alertId}:
+    get:
+      operationId: getStaffAlert
+      tags: [Alerts]
+      summary: Staff single-alert detail (enforces region scope and includeSimulated permission OA-08)
+      security:
+        - SessionCookie: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR, ADMINISTRATOR]
+      x-required-permissions: [alerts:author]
+      x-authorization-scope: REGION_SCOPED
+      parameters:
+        - name: alertId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: "#/components/parameters/IncludeSimulatedParam"
+      responses:
+        "200":
+          description: Staff alert detail
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StaffAlertDetail" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "404": { $ref: "#/components/responses/ErrorResponse" }
+
+  /alerts/{alertId}/validate:
+    post:
+      operationId: validateAlert
+      tags: [Alerts]
+      summary: Validate alert geography & schema (DRAFT -> VALIDATION)
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR, ADMINISTRATOR]
+      x-required-permissions: [alerts:validate]
+      x-authorization-scope: REGION_SCOPED
+      parameters:
+        - name: alertId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AlertTransitionRequest" }
+      responses:
+        "200":
+          description: Alert validated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StaffAlertDetail" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "409": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+
+  /alerts/{alertId}/submit-review:
+    post:
+      operationId: submitAlertReview
+      tags: [Alerts]
+      summary: Submit validated alert for independent review (VALIDATION -> REVIEW)
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR, ADMINISTRATOR]
+      x-required-permissions: [alerts:validate]
+      x-authorization-scope: REGION_SCOPED
+      parameters:
+        - name: alertId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AlertTransitionRequest" }
+      responses:
+        "200":
+          description: Alert submitted for review
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StaffAlertDetail" }
+        "409": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+
+  /alerts/{alertId}/review:
+    post:
+      operationId: reviewAlert
+      tags: [Alerts]
+      summary: Independent review of alert (DEC-06; reviewer cannot equal author)
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR, ADMINISTRATOR]
+      x-required-permissions: [alerts:review]
+      x-authorization-scope: REGION_SCOPED
+      parameters:
+        - name: alertId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AlertTransitionRequest" }
+      responses:
+        "200":
+          description: Alert reviewed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StaffAlertDetail" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "409": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+
+  /alerts/{alertId}/authorize:
+    post:
+      operationId: authorizeAlert
+      tags: [Alerts]
+      summary: Authorize reviewed alert (DEC-06; authorizer cannot equal author or reviewer)
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR, ADMINISTRATOR]
+      x-required-permissions: [alerts:authorize_publish]
+      x-authorization-scope: REGION_SCOPED
+      parameters:
+        - name: alertId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AlertTransitionRequest" }
+      responses:
+        "200":
+          description: Alert authorized
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StaffAlertDetail" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "409": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+
+  /alerts/{alertId}/publish:
+    post:
+      operationId: publishAlert
+      tags: [Alerts]
+      summary: Publish authorized alert (DEC-06; publisher cannot equal author)
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR, ADMINISTRATOR]
+      x-required-permissions: [alerts:authorize_publish]
+      x-authorization-scope: REGION_SCOPED
+      parameters:
+        - name: alertId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AlertTransitionRequest" }
+      responses:
+        "200":
+          description: Alert published
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StaffAlertDetail" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "409": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+
+  /alerts/{alertId}/withdraw:
+    post:
+      operationId: withdrawAlert
+      tags: [Alerts]
+      summary: Withdraw published alert (PUBLISHED -> WITHDRAWN)
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR, ADMINISTRATOR]
+      x-required-permissions: [alerts:withdraw]
+      x-authorization-scope: REGION_SCOPED
+      parameters:
+        - name: alertId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AlertTransitionRequest" }
+      responses:
+        "200":
+          description: Alert withdrawn
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StaffAlertDetail" }
+        "409": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+
+  /alerts/{alertId}/supersede:
+    post:
+      operationId: supersedeAlert
+      tags: [Alerts]
+      summary: Create replacement draft inheriting parent alert regionId & isSimulated (Add #2)
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR, ADMINISTRATOR]
+      x-required-permissions: [alerts:author]
+      x-authorization-scope: REGION_SCOPED
+      parameters:
+        - name: alertId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AlertSupersedeRequest" }
+      responses:
+        "201":
+          description: Replacement alert draft created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StaffAlertDetail" }
+        "409": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+
+  /alerts/{alertId}/translations:
+    post:
+      operationId: createAlertTranslation
+      tags: [Alerts]
+      summary: Attach localized explanation/translation draft with provenance metadata
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR, ADMINISTRATOR]
+      x-required-permissions: [alerts:author]
+      x-authorization-scope: REGION_SCOPED
+      parameters:
+        - name: alertId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AlertTranslationCreateRequest" }
+      responses:
+        "201":
+          description: Translation draft recorded
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StaffAlertTranslationItem" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+
+  /translations/{translationId}/approve:
+    post:
+      operationId: approveAlertTranslation
+      tags: [Alerts]
+      summary: Mark alert translation human-reviewed (is_reviewed=true)
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR, ADMINISTRATOR]
+      x-required-permissions: [translations:approve]
+      x-authorization-scope: REGION_SCOPED
+      parameters:
+        - name: translationId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Translation approved
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/StaffAlertTranslationItem" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+
+  /distress-requests:
+    post:
+      operationId: submitDistressRequest
+      tags: [Distress]
+      summary: Public citizen structured distress submission with client-sealed idempotent replay (OA-10, Blocker 4)
+      x-auth-required: false
+      x-caller-type: PUBLIC
+      x-required-roles: []
+      x-authorization-scope: PUBLIC
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+        - $ref: "#/components/parameters/IdempotencySealKeyHeader"
+        - $ref: "#/components/parameters/ClientDeviceTokenHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PublicDistressCreateRequest" }
+      responses:
+        "201":
+          description: Distress request persisted and tracking credential issued once, or AES-256-GCM sealed replay decrypted via matching X-Idempotency-Seal-Key (Blocker 5)
+          headers:
+            X-Idempotency-Replay:
+              description: "true when served via verified sealed idempotent replay; false or omitted on initial creation"
+              schema: { type: boolean }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DistressCreateResponse" }
+        "200":
+          description: Idempotent replay without X-Idempotency-Seal-Key (or initial unsealed intake); returns summary with secretReplayUnavailable=true (OA-10, Blocker 3)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DistressCreateReplayUnsealedResponse" }
+        "400": { $ref: "#/components/responses/ErrorResponse", description: "BAD_REQUEST, IDEMPOTENCY_KEY_MISMATCH, or INVALID_SEAL_KEY" }
+        "403": { $ref: "#/components/responses/ErrorResponse", description: "SIMULATION_CREATION_DENIED when isSimulated=true is attempted on public intake" }
+        "409": { $ref: "#/components/responses/ErrorResponse", description: "IDEMPOTENCY_IN_PROGRESS or DUPLICATE_SUBMISSION_EXPIRED (after 48h TTL)" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+        "422": { $ref: "#/components/responses/ErrorResponse", description: "VALIDATION_ERROR (incl. missing usable location or invalid isSimulated), IDEMPOTENCY_CONFLICT, SEAL_KEY_DECRYPTION_FAILED, or SEAL_ENVELOPE_INTEGRITY_FAILED" }
+        "429": { $ref: "#/components/responses/ErrorResponse" }
+
+  /distress-requests/track:
+    post:
+      operationId: trackDistressRequest
+      tags: [Distress]
+      summary: Track guest distress status via Reference ID + secret in body (constant-time anti-enumeration)
+      x-auth-required: false
+      x-caller-type: GUEST_TRACKING_CREDENTIAL
+      x-required-roles: []
+      x-guest-auth: true
+      x-authorization-scope: GUEST_TOKEN_OWNED_REQUEST
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DistressTrackRequest" }
+      responses:
+        "200":
+          description: Redacted household status and append history
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DistressTrackRedactedResponse" }
+        "401": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+        "429": { $ref: "#/components/responses/ErrorResponse" }
+
+  /distress-requests/{requestId}/append:
+    post:
+      operationId: appendDistressRequest
+      tags: [Distress]
+      summary: Non-destructive Relative Append (requires Guest tracking headers OR Coordinator session; no empty auth OA-01)
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+        - GuestTrackingHeader: []
+          ReferenceCodeHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_OR_GUEST_CREDENTIAL
+      x-required-roles: [COORDINATOR]
+      x-guest-auth: true
+      x-required-permissions: [distress:append_token]
+      x-authorization-scope: GUEST_TOKEN_OWNED_REQUEST_OR_REGION_COORDINATOR
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DistressAppendRequest" }
+      responses:
+        "201":
+          description: Non-destructive append recorded and effective state updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DistressAppendResponse" }
+        "400": { $ref: "#/components/responses/ErrorResponse" }
+        "401": { $ref: "#/components/responses/ErrorResponse" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "409": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+        "422": { $ref: "#/components/responses/ErrorResponse" }
+
+  /coordinator/distress-requests/simulated:
+    post:
+      operationId: submitSimulatedDistressRequest
+      tags: [Distress]
+      summary: Coordinator creation of simulated distress request for training/drill mode (DEC-03, Blocker 4)
+      description: >
+        Enforces COORDINATOR role, active regional assignment, SessionCookie, CsrfHeader, strict isSimulated=true isolation,
+        and dedicated simulation:create permission (ADMINISTRATOR, VOLUNTEER, FIELD_RESPONDER, and CITIZEN denied; analytics
+        permissions never substitute).
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR]
+      x-required-permissions: [simulation:create]
+      x-authorization-scope: REGION_SCOPED
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+        - $ref: "#/components/parameters/IdempotencySealKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SimulatedDistressCreateRequest" }
+      responses:
+        "201":
+          description: Simulated distress request persisted (isSimulated=true) with sealed idempotent replay support
+          headers:
+            X-Idempotency-Replay:
+              description: "true when served via verified sealed idempotent replay; false or omitted on initial creation"
+              schema: { type: boolean }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DistressCreateResponse" }
+        "200":
+          description: Idempotent replay without X-Idempotency-Seal-Key (secretReplayUnavailable=true)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DistressCreateReplayUnsealedResponse" }
+        "400": { $ref: "#/components/responses/ErrorResponse", description: "BAD_REQUEST, IDEMPOTENCY_KEY_MISMATCH, or INVALID_SEAL_KEY" }
+        "401": { $ref: "#/components/responses/ErrorResponse" }
+        "403": { $ref: "#/components/responses/ErrorResponse", description: "FORBIDDEN_ROLE, FORBIDDEN_REGION, or SIMULATION_CREATION_DENIED" }
+        "409": { $ref: "#/components/responses/ErrorResponse", description: "IDEMPOTENCY_IN_PROGRESS or DUPLICATE_SUBMISSION_EXPIRED" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+        "422": { $ref: "#/components/responses/ErrorResponse", description: "VALIDATION_ERROR, IDEMPOTENCY_CONFLICT, SEAL_KEY_DECRYPTION_FAILED, or SEAL_ENVELOPE_INTEGRITY_FAILED" }
+        "429": { $ref: "#/components/responses/ErrorResponse" }
+
+  /coordinator/distress-requests:
+    get:
+      operationId: listCoordinatorDistressRequests
+      tags: [Distress]
+      summary: List distress requests in coordinator assigned region(s)
+      security:
+        - SessionCookie: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR]
+      x-required-permissions: [distress:read_region]
+      x-authorization-scope: REGION_SCOPED
+      parameters:
+        - $ref: "#/components/parameters/IncludeSimulatedParam"
+        - $ref: "#/components/parameters/CursorParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: Regional distress requests list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, pagination]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/CoordinatorDistressDetail" }
+                  pagination: { $ref: "#/components/schemas/PaginationMeta" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+
+  /coordinator/distress-requests/{requestId}:
+    get:
+      operationId: getCoordinatorDistressRequest
+      tags: [Distress]
+      summary: Get full household distress record in assigned region (enforces includeSimulated OA-08)
+      security:
+        - SessionCookie: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR]
+      x-required-permissions: [distress:read_region]
+      x-authorization-scope: REGION_SCOPED
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: "#/components/parameters/IncludeSimulatedParam"
+      responses:
+        "200":
+          description: Full household distress record
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CoordinatorDistressDetail" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "404": { $ref: "#/components/responses/ErrorResponse" }
+
+  /coordinator/distress-requests/{requestId}/revoke-token:
+    post:
+      operationId: revokeGuestDistressToken
+      tags: [Distress]
+      summary: Revoke and optionally reissue guest tracking credential (region-scoped)
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR]
+      x-required-permissions: [distress:verify_region]
+      x-authorization-scope: REGION_SCOPED
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RevokeTokenRequest" }
+      responses:
+        "200":
+          description: Token revoked / reissued
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RevokeTokenResponse" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "404": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+
+  /incidents:
+    get:
+      operationId: listIncidents
+      tags: [Incidents]
+      summary: List regional incidents
+      security:
+        - SessionCookie: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR]
+      x-required-permissions: [incidents:manage_region]
+      x-authorization-scope: REGION_SCOPED
+      parameters:
+        - $ref: "#/components/parameters/IncludeSimulatedParam"
+        - $ref: "#/components/parameters/CursorParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: Regional incidents list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, pagination]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/IncidentSummary" }
+                  pagination: { $ref: "#/components/schemas/PaginationMeta" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+    post:
+      operationId: createIncident
+      tags: [Incidents]
+      summary: Create incident preserving linked household distress records (enforces simulation:create when isSimulated=true)
+      description: >
+        Requires COORDINATOR role, incidents:manage_region, active region assignment, and CsrfHeader. When isSimulated is true,
+        additionally enforces simulation:create and verifies all linked distressRequestIds share matching region_id and
+        is_simulated=true (DB-R09); real and simulated records cannot mix. Returns IncidentSummary when isSimulated=false or
+        when isSimulated=true and the caller also holds simulation:read; returns strictly IncidentMutationAck
+        ({ id, status, version }) when isSimulated=true and the caller lacks simulation:read so simulation:create never
+        exposes simulated read projections (AUD-FIN-01).
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR]
+      x-required-permissions: [incidents:manage_region]
+      x-conditional-simulation-permissions:
+        whenIsSimulatedTrue: [simulation:create]
+      x-authorization-scope: REGION_SCOPED
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IncidentCreateRequest" }
+      responses:
+        "201":
+          description: >
+            Incident created. Returns full IncidentSummary if isSimulated=false or caller holds simulation:read; returns
+            minimal IncidentMutationAck ({ id, status, version }) if isSimulated=true and caller lacks simulation:read.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/IncidentSummary"
+                  - $ref: "#/components/schemas/IncidentMutationAck"
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "409": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+
+  /incidents/{incidentId}:
+    get:
+      operationId: getIncident
+      tags: [Incidents]
+      summary: Get regional incident details (enforces includeSimulated OA-08)
+      security:
+        - SessionCookie: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR]
+      x-required-permissions: [incidents:manage_region]
+      x-authorization-scope: REGION_SCOPED
+      parameters:
+        - name: incidentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: "#/components/parameters/IncludeSimulatedParam"
+      responses:
+        "200":
+          description: Incident details
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IncidentSummary" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "404": { $ref: "#/components/responses/ErrorResponse" }
+
+  /incidents/{incidentId}/status:
+    patch:
+      operationId: patchIncidentStatus
+      tags: [Incidents]
+      summary: Transition incident lifecycle status (version-checked)
+      description: >
+        Requires COORDINATOR role, incidents:manage_region, active region assignment, CsrfHeader, optimistic version lock,
+        and strict is_simulated DB parity (simulation:read is NOT required to mutate). Returns IncidentSummary for
+        is_simulated=false incidents or for is_simulated=true incidents when caller holds simulation:read; returns strictly
+        IncidentMutationAck ({ id, status, version }) for is_simulated=true incidents when caller lacks simulation:read so
+        mutation never becomes an unauthorized simulated read channel (AUD-FIN-01).
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR]
+      x-required-permissions: [incidents:manage_region]
+      x-authorization-scope: REGION_SCOPED
+      parameters:
+        - name: incidentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IncidentStatusPatchRequest" }
+      responses:
+        "200":
+          description: >
+            Incident status updated. Returns full IncidentSummary for is_simulated=false or when caller holds simulation:read;
+            returns minimal IncidentMutationAck ({ id, status, version }) for is_simulated=true without simulation:read.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/IncidentSummary"
+                  - $ref: "#/components/schemas/IncidentMutationAck"
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "409": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+
+  /incidents/{incidentId}/verify:
+    post:
+      operationId: verifyIncident
+      tags: [Incidents]
+      summary: Record coordinator verification for incident
+      description: >
+        Requires COORDINATOR role, incidents:manage_region, active region assignment, CsrfHeader, and strict is_simulated
+        DB parity (simulation:read is NOT required to verify). Returns IncidentSummary for is_simulated=false incidents or for
+        is_simulated=true incidents when caller holds simulation:read; returns strictly IncidentMutationAck
+        ({ id, status, version }) for is_simulated=true incidents when caller lacks simulation:read so verification never
+        exposes unauthorized simulated IncidentSummary read projections (AUD-FIN-01).
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR]
+      x-required-permissions: [incidents:manage_region]
+      x-authorization-scope: REGION_SCOPED
+      parameters:
+        - name: incidentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IncidentVerifyRequest" }
+      responses:
+        "200":
+          description: >
+            Incident verified. Returns full IncidentSummary for is_simulated=false or when caller holds simulation:read;
+            returns minimal IncidentMutationAck ({ id, status, version }) for is_simulated=true without simulation:read.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/IncidentSummary"
+                  - $ref: "#/components/schemas/IncidentMutationAck"
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+
+  /incidents/{incidentId}/duplicate-suggestions:
+    get:
+      operationId: getIncidentDuplicateSuggestions
+      tags: [Incidents]
+      summary: Get same-region advisory spatial/duplicate cluster suggestions (enforces includeSimulated OA-08)
+      description: >
+        Returns same-region, same-is_simulated advisory duplicate and cluster suggestions for the target incident (DB-08, DB-R10).
+        Enforces OA-08 simulation visibility: includeSimulated defaults to false; querying a simulated incident
+        (is_simulated=true) without BOTH includeSimulated=true AND simulation:read permission (paired with incidents:manage_region)
+        MUST return 404 NOT_FOUND prior to revealing regional existence or cross-region 403.
+      security:
+        - SessionCookie: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR]
+      x-required-permissions: [incidents:manage_region]
+      x-authorization-scope: REGION_SCOPED
+      parameters:
+        - name: incidentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: "#/components/parameters/IncludeSimulatedParam"
+      responses:
+        "200":
+          description: Advisory duplicate suggestions filtered to exact target region_id and is_simulated mode
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/DuplicateSuggestionItem" }
+        "403": { $ref: "#/components/responses/ErrorResponse", description: "FORBIDDEN_ROLE, FORBIDDEN_PERMISSION (incl. includeSimulated=true without simulation:read), or FORBIDDEN_REGION for visible incident outside caller's assigned region_id" }
+        "404": { $ref: "#/components/responses/ErrorResponse", description: "NOT_FOUND when incident does not exist or has is_simulated=true without includeSimulated=true and simulation:read (OA-08)" }
+
+  /incidents/{incidentId}/requests:
+    post:
+      operationId: linkDistressRequestToIncident
+      tags: [Incidents]
+      summary: Link household distress request to incident (enforces region & is_simulated match)
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR]
+      x-required-permissions: [incidents:manage_region]
+      x-authorization-scope: REGION_SCOPED
+      parameters:
+        - name: incidentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IncidentLinkRequest" }
+      responses:
+        "200":
+          description: Household linked
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GenericMessageResponse" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "409": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+
+  /incidents/{incidentId}/requests/{requestId}:
+    delete:
+      operationId: unlinkDistressRequestFromIncident
+      tags: [Incidents]
+      summary: Unlink household distress request without deleting household record
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR]
+      x-required-permissions: [incidents:manage_region]
+      x-authorization-scope: REGION_SCOPED
+      parameters:
+        - name: incidentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: requestId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IncidentUnlinkRequest" }
+      responses:
+        "200":
+          description: Household unlinked cleanly
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/GenericMessageResponse" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "404": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+
+  /incidents/{incidentId}/priority-review:
+    post:
+      operationId: overrideIncidentPriority
+      tags: [Incidents]
+      summary: Record coordinator priority override with mandatory audit reason
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR]
+      x-required-permissions: [incidents:override_priority]
+      x-authorization-scope: REGION_SCOPED
+      parameters:
+        - name: incidentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PriorityReviewRequest" }
+      responses:
+        "200":
+          description: Priority override recorded
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IncidentSummary" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+
+  /resources:
+    get:
+      operationId: listResources
+      tags: [Resources]
+      summary: List regional reusable assets
+      security:
+        - SessionCookie: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR]
+      x-required-permissions: [resources:manage_region]
+      x-authorization-scope: REGION_SCOPED
+      parameters:
+        - $ref: "#/components/parameters/IncludeSimulatedParam"
+        - $ref: "#/components/parameters/CursorParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: Paginated reusable resources
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, pagination]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/ResourceSummary" }
+                  pagination: { $ref: "#/components/schemas/PaginationMeta" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+    post:
+      operationId: createResource
+      tags: [Resources]
+      summary: Register reusable asset in region (enforces simulation:create when isSimulated=true)
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR]
+      x-required-permissions: [resources:manage_region]
+      x-conditional-simulation-permissions:
+        whenIsSimulatedTrue: [simulation:create]
+      x-authorization-scope: REGION_SCOPED
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResourceCreateRequest" }
+      responses:
+        "201":
+          description: Resource registered
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResourceSummary" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+        "422": { $ref: "#/components/responses/ErrorResponse" }
+
+  /resources/{resourceId}:
+    get:
+      operationId: getResource
+      tags: [Resources]
+      summary: Get single regional reusable asset (enforces includeSimulated OA-08)
+      security:
+        - SessionCookie: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR]
+      x-required-permissions: [resources:manage_region]
+      x-authorization-scope: REGION_SCOPED
+      parameters:
+        - name: resourceId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: "#/components/parameters/IncludeSimulatedParam"
+      responses:
+        "200":
+          description: Resource details
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResourceSummary" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "404": { $ref: "#/components/responses/ErrorResponse" }
+    patch:
+      operationId: patchResource
+      tags: [Resources]
+      summary: Update reusable asset availability or metadata (version-checked)
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR]
+      x-required-permissions: [resources:manage_region]
+      x-authorization-scope: REGION_SCOPED
+      parameters:
+        - name: resourceId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResourcePatchRequest" }
+      responses:
+        "200":
+          description: Resource updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResourceSummary" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "409": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+
+  /teams:
+    get:
+      operationId: listTeams
+      tags: [Resources]
+      summary: List regional response teams
+      security:
+        - SessionCookie: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR]
+      x-required-permissions: [resources:manage_region]
+      x-authorization-scope: REGION_SCOPED
+      parameters:
+        - $ref: "#/components/parameters/IncludeSimulatedParam"
+        - $ref: "#/components/parameters/CursorParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: Paginated response teams
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, pagination]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/TeamSummary" }
+                  pagination: { $ref: "#/components/schemas/PaginationMeta" }
+    post:
+      operationId: createTeam
+      tags: [Resources]
+      summary: Create regional response team (validates teamLeadUserId & VERIFIED volunteers; enforces simulation:create when isSimulated=true)
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR]
+      x-required-permissions: [resources:manage_region]
+      x-conditional-simulation-permissions:
+        whenIsSimulatedTrue: [simulation:create]
+      x-authorization-scope: REGION_SCOPED
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TeamCreateRequest" }
+      responses:
+        "201":
+          description: Team created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TeamSummary" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+        "422": { $ref: "#/components/responses/ErrorResponse" }
+
+  /teams/{teamId}:
+    get:
+      operationId: getTeam
+      tags: [Resources]
+      summary: Get single regional response team (enforces includeSimulated OA-08)
+      security:
+        - SessionCookie: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR]
+      x-required-permissions: [resources:manage_region]
+      x-authorization-scope: REGION_SCOPED
+      parameters:
+        - name: teamId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: "#/components/parameters/IncludeSimulatedParam"
+      responses:
+        "200":
+          description: Team details
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TeamSummary" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "404": { $ref: "#/components/responses/ErrorResponse" }
+
+  /inventory:
+    get:
+      operationId: listInventoryItems
+      tags: [Resources]
+      summary: List regional consumable inventory items and stock counts
+      security:
+        - SessionCookie: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR]
+      x-required-permissions: [inventory:move_region]
+      x-authorization-scope: REGION_SCOPED
+      parameters:
+        - $ref: "#/components/parameters/IncludeSimulatedParam"
+        - $ref: "#/components/parameters/CursorParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: Paginated consumable inventory
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, pagination]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/InventoryItemSummary" }
+                  pagination: { $ref: "#/components/schemas/PaginationMeta" }
+
+  /inventory/items:
+    post:
+      operationId: createInventoryItem
+      tags: [Resources]
+      summary: Register consumable inventory item (enforces simulation:create when isSimulated=true)
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR]
+      x-required-permissions: [inventory:move_region]
+      x-conditional-simulation-permissions:
+        whenIsSimulatedTrue: [simulation:create]
+      x-authorization-scope: REGION_SCOPED
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InventoryItemCreateRequest" }
+      responses:
+        "201":
+          description: Inventory item created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InventoryItemSummary" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+
+  /inventory/items/{itemId}:
+    get:
+      operationId: getInventoryItem
+      tags: [Resources]
+      summary: Get single consumable inventory item (enforces includeSimulated OA-08)
+      security:
+        - SessionCookie: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR]
+      x-required-permissions: [inventory:move_region]
+      x-authorization-scope: REGION_SCOPED
+      parameters:
+        - name: itemId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: "#/components/parameters/IncludeSimulatedParam"
+      responses:
+        "200":
+          description: Inventory item detail
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InventoryItemSummary" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "404": { $ref: "#/components/responses/ErrorResponse" }
+
+  /inventory/movements:
+    post:
+      operationId: recordInventoryMovement
+      tags: [Resources]
+      summary: Record discriminated idempotent inventory movement matching DB ledger (OA-07, DB-R07)
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR]
+      x-required-permissions: [inventory:move_region]
+      x-authorization-scope: REGION_SCOPED
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InventoryMovementRequest" }
+      responses:
+        "201":
+          description: Inventory movement committed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InventoryMovementResponse" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "409": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+        "422": { $ref: "#/components/responses/ErrorResponse" }
+
+  /assignments:
+    get:
+      operationId: listAssignments
+      tags: [Assignments]
+      summary: List assignments (regional for Coordinator; active assigned only for Responder/VERIFIED Volunteer)
+      security:
+        - SessionCookie: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [VOLUNTEER, FIELD_RESPONDER, COORDINATOR]
+      x-required-permissions: [assignments:execute_assigned]
+      x-authorization-scope: ASSIGNMENT_ACTIVE_MEMBER_OR_REGION_COORDINATOR
+      x-volunteer-verified-required: true
+      parameters:
+        - $ref: "#/components/parameters/IncludeSimulatedParam"
+        - $ref: "#/components/parameters/CursorParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: Paginated assignments
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, pagination]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/AssignmentSummary" }
+                  pagination: { $ref: "#/components/schemas/PaginationMeta" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+    post:
+      operationId: createAssignment
+      tags: [Assignments]
+      summary: Dispatch assignment with region/is_simulated/optimistic-lock enforcement (enforces simulation:create when isSimulated=true)
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR]
+      x-required-permissions: [assignments:dispatch]
+      x-conditional-simulation-permissions:
+        whenIsSimulatedTrue: [simulation:create]
+      x-authorization-scope: REGION_SCOPED
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AssignmentCreateRequest" }
+      responses:
+        "201":
+          description: Assignment dispatched
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AssignmentSummary" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "409": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+        "422": { $ref: "#/components/responses/ErrorResponse" }
+
+  /assignments/{assignmentId}:
+    get:
+      operationId: getAssignment
+      tags: [Assignments]
+      summary: Get single assignment (active assigned members or regional coordinator; enforces includeSimulated OA-08)
+      security:
+        - SessionCookie: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [VOLUNTEER, FIELD_RESPONDER, COORDINATOR]
+      x-required-permissions: [assignments:execute_assigned]
+      x-authorization-scope: ASSIGNMENT_ACTIVE_MEMBER_OR_REGION_COORDINATOR
+      x-volunteer-verified-required: true
+      parameters:
+        - name: assignmentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: "#/components/parameters/IncludeSimulatedParam"
+      responses:
+        "200":
+          description: Assignment details
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AssignmentSummary" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "404": { $ref: "#/components/responses/ErrorResponse" }
+
+  /assignments/{assignmentId}/accept:
+    post:
+      operationId: acceptAssignment
+      tags: [Assignments]
+      summary: Responder or verified volunteer accepts active assignment
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [VOLUNTEER, FIELD_RESPONDER]
+      x-required-permissions: [assignments:execute_assigned]
+      x-authorization-scope: ASSIGNMENT_ACTIVE_MEMBER
+      x-volunteer-verified-required: true
+      parameters:
+        - name: assignmentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AssignmentActionRequest" }
+      responses:
+        "200":
+          description: Assignment accepted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AssignmentSummary" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "409": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+
+  /assignments/{assignmentId}/decline:
+    post:
+      operationId: declineAssignment
+      tags: [Assignments]
+      summary: Responder declines assignment (releases resource & notifies coordinator)
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [VOLUNTEER, FIELD_RESPONDER]
+      x-required-permissions: [assignments:execute_assigned]
+      x-authorization-scope: ASSIGNMENT_ACTIVE_MEMBER
+      x-volunteer-verified-required: true
+      parameters:
+        - name: assignmentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AssignmentActionRequest" }
+      responses:
+        "200":
+          description: Assignment declined
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AssignmentSummary" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "409": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+
+  /assignments/{assignmentId}/reassign:
+    post:
+      operationId: reassignAssignment
+      tags: [Assignments]
+      summary: Coordinator reassigns assignment to another regional team/resource
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR]
+      x-required-permissions: [assignments:dispatch]
+      x-authorization-scope: REGION_SCOPED
+      parameters:
+        - name: assignmentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AssignmentReassignRequest" }
+      responses:
+        "200":
+          description: Assignment reassigned
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AssignmentSummary" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "409": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+
+  /assignments/{assignmentId}/cancel:
+    post:
+      operationId: cancelAssignment
+      tags: [Assignments]
+      summary: Coordinator cancels assignment
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR]
+      x-required-permissions: [assignments:dispatch]
+      x-authorization-scope: REGION_SCOPED
+      parameters:
+        - name: assignmentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AssignmentActionRequest" }
+      responses:
+        "200":
+          description: Assignment cancelled
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AssignmentSummary" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "409": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+
+  /assignments/{assignmentId}/status:
+    patch:
+      operationId: patchAssignmentStatus
+      tags: [Assignments]
+      summary: Transition active assignment operational status (IN_PROGRESS)
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [VOLUNTEER, FIELD_RESPONDER]
+      x-required-permissions: [assignments:execute_assigned]
+      x-authorization-scope: ASSIGNMENT_ACTIVE_MEMBER
+      x-volunteer-verified-required: true
+      parameters:
+        - name: assignmentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AssignmentStatusPatchRequest" }
+      responses:
+        "200":
+          description: Assignment status updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AssignmentSummary" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "409": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+
+  /assignments/{assignmentId}/field-updates:
+    post:
+      operationId: submitFieldUpdate
+      tags: [Assignments]
+      summary: Submit offline/online field progress (409 preserves notes if cancelled/reassigned offline per API-07/RDM-03)
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [VOLUNTEER, FIELD_RESPONDER]
+      x-required-permissions: [assignments:execute_assigned]
+      x-authorization-scope: ASSIGNMENT_ACTIVE_MEMBER
+      x-volunteer-verified-required: true
+      parameters:
+        - name: assignmentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/FieldUpdateRequest" }
+      responses:
+        "201":
+          description: Progress recorded
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FieldUpdateResponse" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "409": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+
+  /assignments/{assignmentId}/complete:
+    post:
+      operationId: completeAssignment
+      tags: [Assignments]
+      summary: Submit version-checked assignment completion with per-household outcomes validated against incident
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [VOLUNTEER, FIELD_RESPONDER]
+      x-required-permissions: [assignments:execute_assigned]
+      x-authorization-scope: ASSIGNMENT_ACTIVE_MEMBER
+      x-volunteer-verified-required: true
+      parameters:
+        - name: assignmentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AssignmentCompleteRequest" }
+      responses:
+        "200":
+          description: Assignment and household outcomes recorded
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AssignmentSummary" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "409": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+        "422": { $ref: "#/components/responses/ErrorResponse" }
+
+  /assignments/{assignmentId}/conflict-notes/{updateId}/resolve:
+    post:
+      operationId: resolveAssignmentConflictNote
+      tags: [Assignments]
+      summary: Coordinator acknowledges/resolves preserved stale offline responder note (API-07)
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR]
+      x-required-permissions: [assignments:dispatch]
+      x-authorization-scope: REGION_SCOPED
+      parameters:
+        - name: assignmentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: updateId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Preserved conflict note marked reviewed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FieldUpdateResponse" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "404": { $ref: "#/components/responses/ErrorResponse" }
+
+  /notifications:
+    get:
+      operationId: listNotifications
+      tags: [Notifications]
+      summary: List authoritative redacted in-app notifications for current actor
+      security:
+        - SessionCookie: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [VOLUNTEER, COORDINATOR, FIELD_RESPONDER, ADMINISTRATOR]
+      x-required-permissions: [notifications:read_own]
+      x-authorization-scope: SELF
+      parameters:
+        - $ref: "#/components/parameters/CursorParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: Paginated notifications
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, pagination]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/NotificationItem" }
+                  pagination: { $ref: "#/components/schemas/PaginationMeta" }
+        "401": { $ref: "#/components/responses/ErrorResponse" }
+
+  /notifications/{notificationId}/read:
+    post:
+      operationId: markNotificationRead
+      tags: [Notifications]
+      summary: Mark in-app notification as read
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [VOLUNTEER, COORDINATOR, FIELD_RESPONDER, ADMINISTRATOR]
+      x-required-permissions: [notifications:read_own]
+      x-authorization-scope: SELF
+      parameters:
+        - name: notificationId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Notification marked read
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NotificationItem" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+
+  /events:
+    get:
+      operationId: streamAuthorizedEvents
+      tags: [Notifications]
+      summary: Fetch-based SSE stream scoped to authorized region/user or verified guest request (OA-04)
+      description: >
+        Authenticated staff require notifications:read_own; delivery of is_simulated=true events additionally requires
+        simulation:read (denied to VOLUNTEER and FIELD_RESPONDER, who receive is_simulated=false only). Guest tokens
+        remain strictly scoped to their verified distressRequestId and never grant general simulated-record access.
+      security:
+        - SessionCookie: []
+        - GuestTrackingHeader: []
+          ReferenceCodeHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_OR_GUEST_CREDENTIAL
+      x-required-roles: [VOLUNTEER, COORDINATOR, FIELD_RESPONDER, ADMINISTRATOR]
+      x-guest-auth: true
+      x-required-permissions: [notifications:read_own]
+      x-conditional-simulation-permissions:
+        whenReceivingSimulatedEvents: [simulation:read]
+      x-authorization-scope: GUEST_TOKEN_OWNED_REQUEST_OR_STAFF_SCOPED
+      parameters:
+        - name: Last-Event-ID
+          in: header
+          required: false
+          schema: { type: integer, minimum: 0 }
+          description: Monotonic eventSeq; replays up to 24h / 1,000 events or emits resync_required.
+      responses:
+        "200":
+          description: Authorized Server-Sent Events stream (browser guests use fetch ReadableStream, not native EventSource)
+          content:
+            text/event-stream:
+              schema: { type: string }
+        "401": { $ref: "#/components/responses/ErrorResponse" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+
+  /events/poll:
+    get:
+      operationId: pollAuthorizedEvents
+      tags: [Notifications]
+      summary: Authenticated polling fallback matching SSE authorization & integer eventSeq cursor (OA-04)
+      description: >
+        Authenticated staff require notifications:read_own; delivery of is_simulated=true events additionally requires
+        simulation:read (denied to VOLUNTEER and FIELD_RESPONDER). Guest tokens remain strictly scoped to verified distressRequestId.
+      security:
+        - SessionCookie: []
+        - GuestTrackingHeader: []
+          ReferenceCodeHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_OR_GUEST_CREDENTIAL
+      x-required-roles: [VOLUNTEER, COORDINATOR, FIELD_RESPONDER, ADMINISTRATOR]
+      x-guest-auth: true
+      x-required-permissions: [notifications:read_own]
+      x-conditional-simulation-permissions:
+        whenReceivingSimulatedEvents: [simulation:read]
+      x-authorization-scope: GUEST_TOKEN_OWNED_REQUEST_OR_STAFF_SCOPED
+      parameters:
+        - name: sinceEventId
+          in: query
+          required: false
+          schema: { type: integer, minimum: 0 }
+      responses:
+        "200":
+          description: Redacted delta events since cursor
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SsePollResponse" }
+        "401": { $ref: "#/components/responses/ErrorResponse" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+
+  /analytics/overview:
+    get:
+      operationId: getAnalyticsOverview
+      tags: [Admin]
+      summary: Aggregated operational analytics excluding is_simulated by default (DEC-03, API-01)
+      description: >
+        Returns aggregated regional (analytics:read_region for COORDINATOR) or platform-wide (analytics:read_platform for
+        ADMINISTRATOR) metrics only; never returns or authorizes access to individual simulated distress requests, incidents,
+        or other operational records. Viewing simulated aggregated series via includeSimulated=true additionally enforces
+        simulation:read while keeping real and simulated counts separated.
+      security:
+        - SessionCookie: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR, ADMINISTRATOR]
+      x-required-permissions:
+        anyOf:
+          - role: COORDINATOR
+            permissions: [analytics:read_region]
+          - role: ADMINISTRATOR
+            permissions: [analytics:read_platform]
+      x-conditional-simulation-permissions:
+        whenIsSimulatedTrue: [simulation:read]
+      x-authorization-scope: REGION_OR_PLATFORM_ADMIN
+      parameters:
+        - $ref: "#/components/parameters/IncludeSimulatedParam"
+      responses:
+        "200":
+          description: Regional or platform operational metrics
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AnalyticsOverviewResponse" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+
+  /admin/users:
+    get:
+      operationId: listAdminUsers
+      tags: [Admin]
+      summary: List staff and volunteer accounts (uses AdminUserSummary; zero CSRF/session leaks OA-02)
+      security:
+        - SessionCookie: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [ADMINISTRATOR]
+      x-required-permissions: [admin:users_manage]
+      x-authorization-scope: GLOBAL_ADMIN
+      parameters:
+        - $ref: "#/components/parameters/CursorParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: Paginated users list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, pagination]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/AdminUserSummary" }
+                  pagination: { $ref: "#/components/schemas/PaginationMeta" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+    post:
+      operationId: createAdminUser
+      tags: [Admin]
+      summary: Provision staff account without creating or exposing a session (OA-02)
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [ADMINISTRATOR]
+      x-required-permissions: [admin:users_manage]
+      x-authorization-scope: GLOBAL_ADMIN
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminUserCreateRequest" }
+      responses:
+        "201":
+          description: Staff account provisioned without session creation
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminUserCreateResponse" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "409": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+
+  /admin/users/{userId}:
+    patch:
+      operationId: patchAdminUser
+      tags: [Admin]
+      summary: Update staff roles or account status (OA-02)
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [ADMINISTRATOR]
+      x-required-permissions: [admin:users_manage]
+      x-authorization-scope: GLOBAL_ADMIN
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AdminUserPatchRequest" }
+      responses:
+        "200":
+          description: User updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminUserSummary" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "404": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+
+  /admin/regions/assignments:
+    get:
+      operationId: listAdminRegionAssignments
+      tags: [Admin]
+      summary: List staff-to-region assignments
+      security:
+        - SessionCookie: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [ADMINISTRATOR]
+      x-required-permissions: [admin:regions_manage]
+      x-authorization-scope: GLOBAL_ADMIN
+      responses:
+        "200":
+          description: Region assignments
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/RegionAssignmentCreateRequest" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+    post:
+      operationId: createAdminRegionAssignment
+      tags: [Admin]
+      summary: Assign staff member to operational region
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [ADMINISTRATOR]
+      x-required-permissions: [admin:regions_manage]
+      x-authorization-scope: GLOBAL_ADMIN
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RegionAssignmentCreateRequest" }
+      responses:
+        "201":
+          description: Region assignment created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RegionAssignmentCreateRequest" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+
+  /admin/audit-logs:
+    get:
+      operationId: listAuditLogs
+      tags: [Admin]
+      summary: Query redacted append-only audit logs (Admin global; Coordinator regional ops only)
+      security:
+        - SessionCookie: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [COORDINATOR, ADMINISTRATOR]
+      x-required-permissions: [admin:audit_read]
+      x-authorization-scope: REGION_OR_GLOBAL_ADMIN
+      parameters:
+        - $ref: "#/components/parameters/CursorParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: Audit log records
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, pagination]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/AuditLogItem" }
+                  pagination: { $ref: "#/components/schemas/PaginationMeta" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+
+  /admin/jobs/dlq:
+    get:
+      operationId: listDlqJobs
+      tags: [Admin]
+      summary: Inspect redacted dead-letter background jobs (Administrator)
+      security:
+        - SessionCookie: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [ADMINISTRATOR]
+      x-required-permissions: [admin:system_manage]
+      x-authorization-scope: GLOBAL_ADMIN
+      parameters:
+        - $ref: "#/components/parameters/CursorParam"
+        - $ref: "#/components/parameters/LimitParam"
+      responses:
+        "200":
+          description: Paginated redacted DLQ records
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, pagination]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/DlqJobSummary" }
+                  pagination: { $ref: "#/components/schemas/PaginationMeta" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+
+  /admin/simulated-data/purge:
+    post:
+      operationId: purgeSimulatedData
+      tags: [Admin]
+      summary: Dry-run or atomic purge of strictly is_simulated=true data (global or single-region OA-09)
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [ADMINISTRATOR]
+      x-required-permissions: [admin:system_manage]
+      x-authorization-scope: GLOBAL_OR_SINGLE_REGION_ADMIN
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKeyHeader"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SimulationPurgeRequest" }
+      responses:
+        "200":
+          description: Dry-run counts or atomic purge confirmation with non-null auditEventId
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SimulationPurgeResponse" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
+        "422": { $ref: "#/components/responses/ErrorResponse" }
+
+  /admin/config:
+    get:
+      operationId: getSystemConfig
+      tags: [Admin]
+      summary: Inspect system configuration flags (AI_ENABLED, SMS_ENABLED, retention rules)
+      security:
+        - SessionCookie: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [ADMINISTRATOR]
+      x-required-permissions: [admin:system_manage]
+      x-authorization-scope: GLOBAL_ADMIN
+      responses:
+        "200":
+          description: System configuration
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SystemConfigResponse" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+    patch:
+      operationId: patchSystemConfig
+      tags: [Admin]
+      summary: Update permitted system configuration (Administrator)
+      security:
+        - SessionCookie: []
+          CsrfHeader: []
+      x-auth-required: true
+      x-caller-type: AUTHENTICATED_SESSION
+      x-required-roles: [ADMINISTRATOR]
+      x-required-permissions: [admin:system_manage]
+      x-authorization-scope: GLOBAL_ADMIN
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SystemConfigPatchRequest" }
+      responses:
+        "200":
+          description: Configuration updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SystemConfigResponse" }
+        "403": { $ref: "#/components/responses/ErrorResponse" }
+        "413": { $ref: "#/components/responses/PayloadTooLargeResponse" }
