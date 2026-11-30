@@ -1,9 +1,9 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs/promises';
 import path from 'node:path';
-import pg from 'pg';
+import type pg from 'pg';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { provisionIsolatedPgTestDb } from './helpers/pgTestHarness.js';
 import { createDbClients } from '../src/db/pool.js';
 import { migrateUp } from '../src/db/migrate.js';
 import {
@@ -38,10 +38,7 @@ import {
 } from '../src/index.js';
 import type { Express } from 'express';
 
-const { Pool } = pg;
 const TEST_DB = 'orbitra_phase10_e2e_test';
-const PG_HOST = '127.0.0.1';
-const PG_PORT = 5433;
 const PASS = 'OrbitraPhase10!E2ePass';
 
 describe('@orbitra/backend Phase 10 Blueprint Section 16 Tamil Nadu Flood ([SIMULATED]) 14-Step E2E', () => {
@@ -62,49 +59,10 @@ describe('@orbitra/backend Phase 10 Blueprint Section 16 Tamil Nadu Flood ([SIMU
   let responderId = '';
 
   beforeAll(async () => {
-    const localAppData =
-      process.env['LOCALAPPDATA'] ?? path.join(process.env['USERPROFILE'] ?? '', 'AppData', 'Local');
-    const secrets = JSON.parse(
-      (await fs.readFile(path.join(localAppData, 'orbitra', 'pg16-local-secrets.json'), 'utf8')).replace(/^\uFEFF/, '')
-    ) as {
-      bootstrapUser: string;
-      bootstrapPass: string;
-      migratorUser: string;
-      migratorPass: string;
-      appUser: string;
-      appPass: string;
-      sessionSecret: string;
-      guestHmacKey: string;
-    };
-
-    adminPool = new Pool({
-      connectionString: `postgres://${encodeURIComponent(secrets.bootstrapUser)}:${encodeURIComponent(secrets.bootstrapPass)}@${PG_HOST}:${PG_PORT}/postgres`
-    });
-    await adminPool.query(
-      `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`,
-      [TEST_DB]
-    );
-    await adminPool.query(`DROP DATABASE IF EXISTS ${TEST_DB}`);
-    await adminPool.query(`CREATE DATABASE ${TEST_DB} OWNER ${secrets.migratorUser}`);
-
-    const superPool = new Pool({
-      connectionString: `postgres://${encodeURIComponent(secrets.bootstrapUser)}:${encodeURIComponent(secrets.bootstrapPass)}@${PG_HOST}:${PG_PORT}/${TEST_DB}`
-    });
-    await superPool.query('CREATE EXTENSION IF NOT EXISTS postgis');
-    await superPool.query('CREATE EXTENSION IF NOT EXISTS pgcrypto');
-    await superPool.query(`GRANT USAGE, CREATE ON SCHEMA public TO ${secrets.migratorUser}`);
-    await superPool.query(`GRANT USAGE ON SCHEMA public TO ${secrets.appUser}`);
-    await superPool.query(
-      `ALTER DEFAULT PRIVILEGES FOR ROLE ${secrets.migratorUser} IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ${secrets.appUser}`
-    );
-    await superPool.query(
-      `ALTER DEFAULT PRIVILEGES FOR ROLE ${secrets.migratorUser} IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO ${secrets.appUser}`
-    );
-    await superPool.end();
-
-    migratorPool = new Pool({
-      connectionString: `postgres://${encodeURIComponent(secrets.migratorUser)}:${encodeURIComponent(secrets.migratorPass)}@${PG_HOST}:${PG_PORT}/${TEST_DB}`
-    });
+    const provisioned = await provisionIsolatedPgTestDb(TEST_DB);
+    const { secrets, appUrl } = provisioned;
+    adminPool = provisioned.adminPool;
+    migratorPool = provisioned.migratorPool;
     await migrateUp(migratorPool, path.resolve(process.cwd(), 'src', 'db', 'migrations'));
     await seedRbacAndPlatformConfig(migratorPool);
     await seedTamilNaduDemoGeography(migratorPool);
@@ -162,8 +120,8 @@ describe('@orbitra/backend Phase 10 Blueprint Section 16 Tamil Nadu Flood ([SIMU
       [coordAId, coordBId, coordCId, responderId, tnRegionId, adminId]
     );
 
-    const appUrl = `postgres://${encodeURIComponent(secrets.appUser)}:${encodeURIComponent(secrets.appPass)}@${PG_HOST}:${PG_PORT}/${TEST_DB}`;
     appClients = createDbClients(appUrl);
+    appClients.pool.on('error', () => {});
     const config = loadConfig({
       NODE_ENV: 'test',
       PORT: '4111',
