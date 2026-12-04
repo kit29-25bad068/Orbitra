@@ -180,6 +180,7 @@ describe('@orbitra/frontend Phase 4 Preparedness, Shelters, Audio Fallback & Dev
       return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
     });
 
+    window.location.hash = '#/preparedness';
     const firstRender = render(
       <I18nProvider initialLocale="en">
         <App />
@@ -188,6 +189,16 @@ describe('@orbitra/frontend Phase 4 Preparedness, Shelters, Audio Fallback & Dev
 
     await waitFor(() => {
       expect(screen.getByText('Urban Flood Preparedness')).toBeInTheDocument();
+    });
+
+    // Audio playback failure falls back silently to reviewed text without blocking UI (DEC-07)
+    const audioEl = screen.getByLabelText(/Reviewed Emergency Audio Guidance/i);
+    fireEvent.error(audioEl);
+    expect(screen.getByText('Turn off main breaker before water enters.')).toBeInTheDocument();
+
+    // Navigate to Shelter Directory page & verify stale warning
+    fireEvent.click(screen.getByRole('link', { name: 'Shelter Directory' }));
+    await waitFor(() => {
       expect(screen.getByText('Adyar Relief Shelter')).toBeInTheDocument();
       expect(screen.getByText('Mylapore Unverified Shelter')).toBeInTheDocument();
     });
@@ -198,21 +209,17 @@ describe('@orbitra/frontend Phase 4 Preparedness, Shelters, Audio Fallback & Dev
     ).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Mark FULL' })).not.toBeInTheDocument();
 
-    // Audio playback failure falls back silently to reviewed text without blocking UI (DEC-07)
-    const audioEl = screen.getByLabelText(/Reviewed Emergency Audio Guidance/i);
-    fireEvent.error(audioEl);
-    expect(screen.getByText('Turn off main breaker before water enters.')).toBeInTheDocument();
-
-    // Mid-session offline event immediately flips cached sections away from Server Confirmed
+    // Mid-session offline event immediately flips cached section away from Server Confirmed
     fireEvent(window, new Event('offline'));
     await waitFor(() => {
-      expect(screen.getAllByText('Offline (Cached Mode)').length).toBeGreaterThanOrEqual(2);
+      expect(screen.getAllByText('Offline (Cached Mode)').length).toBeGreaterThanOrEqual(1);
     });
     fireEvent(window, new Event('online'));
 
     // Offline reload reads cached snapshot honestly
     firstRender.unmount();
     simulateOffline = true;
+    window.location.hash = '#/preparedness';
     render(
       <I18nProvider initialLocale="en">
         <App />
@@ -328,6 +335,7 @@ describe('@orbitra/frontend Phase 4 Preparedness, Shelters, Audio Fallback & Dev
       return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
     });
 
+    window.location.hash = '#/shelters';
     render(
       <I18nProvider initialLocale="en">
         <App />
@@ -350,8 +358,9 @@ describe('@orbitra/frontend Phase 4 Preparedness, Shelters, Audio Fallback & Dev
       'vol_csrf_token_for_shelter_test'
     );
 
-    // Wait for lazy staff panels (e.g. Notifications) to finish initial mount fetch, then record exact fetch count
-    await screen.findByText(/Notifications Center/i);
+    // Navigate to Family Emergency Card page and record fetch count (must stay unchanged)
+    fireEvent.click(screen.getByRole('link', { name: 'Family Emergency Card' }));
+    await screen.findByLabelText('Household Name');
     const callsBeforeFamilyCard = fetchSpy.mock.calls.length;
 
     fireEvent.change(screen.getByLabelText('Household Name'), {

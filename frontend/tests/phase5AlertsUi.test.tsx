@@ -139,6 +139,7 @@ describe('@orbitra/frontend Phase 5 Citizen Alerts, 4-Tier Fallback, Live Sync &
       return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
     });
 
+    window.location.hash = '#/alerts';
     render(
       <I18nProvider initialLocale="ta">
         <App />
@@ -264,6 +265,7 @@ describe('@orbitra/frontend Phase 5 Citizen Alerts, 4-Tier Fallback, Live Sync &
       return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
     });
 
+    window.location.hash = '#/coord-alerts';
     render(
       <I18nProvider initialLocale="en">
         <App />
@@ -361,6 +363,7 @@ describe('@orbitra/frontend Phase 5 Citizen Alerts, 4-Tier Fallback, Live Sync &
       return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
     });
 
+    window.location.hash = '#/alerts';
     render(
       <I18nProvider initialLocale="en">
         <App />

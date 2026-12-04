@@ -222,6 +222,7 @@ describe('@orbitra/frontend Phase 8 Offline Resilience, Workbox Exclusions & Hyb
       return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
     });
 
+    window.location.hash = '#/report';
     render(
       <I18nProvider initialLocale="en">
         <App />

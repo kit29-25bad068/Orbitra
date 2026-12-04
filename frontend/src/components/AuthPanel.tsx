@@ -6,7 +6,12 @@ import { AlertBanner } from './AlertBanner.js';
 import { Button } from './Button.js';
 import { StatusBadge } from './StatusBadge.js';
 
-export function AuthPanel() {
+export interface AuthPanelProps {
+  heading?: string;
+  subtitle?: string;
+}
+
+export function AuthPanel({ heading, subtitle }: AuthPanelProps = {}) {
   const { t } = useI18n();
   const { session, loading, authError, login, logout } = useAuth();
 
@@ -74,9 +79,12 @@ export function AuthPanel() {
       className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="auth-heading" className="text-lg font-bold text-slate-900">
-          {t('auth.loginHeading')}
-        </h2>
+        <div>
+          <h2 id="auth-heading" className="text-lg font-bold text-slate-900">
+            {heading ?? t('auth.loginHeading')}
+          </h2>
+          {subtitle && <p className="mt-0.5 text-xs text-slate-600">{subtitle}</p>}
+        </div>
         {session && <StatusBadge variant="SERVER_CONFIRMED" label={session.role} />}
       </div>
 

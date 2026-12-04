@@ -123,6 +123,7 @@ describe('@orbitra/frontend Phase 3 Auth, Regions, and Volunteer Onboarding UI',
       return Promise.resolve(new Response(JSON.stringify({}), { status: 404 }));
     });
 
+    window.location.hash = '#/staff';
     render(
       <I18nProvider initialLocale="en">
         <App />
@@ -130,7 +131,7 @@ describe('@orbitra/frontend Phase 3 Auth, Regions, and Volunteer Onboarding UI',
     );
 
     await waitFor(() => {
-      expect(screen.getAllByDisplayValue(/Tamil Nadu \(TN\)/i).length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByLabelText('Password').length).toBeGreaterThanOrEqual(2);
     });
 
     // Submit volunteer self-registration
@@ -230,6 +231,7 @@ describe('@orbitra/frontend Phase 3 Auth, Regions, and Volunteer Onboarding UI',
       return Promise.resolve(new Response(JSON.stringify({}), { status: 404 }));
     });
 
+    window.location.hash = '#/staff';
     render(
       <I18nProvider initialLocale="en">
         <App />

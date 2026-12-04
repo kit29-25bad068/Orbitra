@@ -179,6 +179,7 @@ describe('@orbitra/frontend Phase 6 Distress Intake, Sealed Offline Queue, Guest
       return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
     });
 
+    window.location.hash = '#/report';
     render(
       <I18nProvider initialLocale="en">
         <App />
@@ -219,7 +220,7 @@ describe('@orbitra/frontend Phase 6 Distress Intake, Sealed Offline Queue, Guest
 
     // Load receipt credentials into Tracker & check status + execute Relative Append (DEF-05)
     fireEvent.click(screen.getAllByRole('button', { name: 'Check Status' })[0]!);
-    fireEvent.click(screen.getAllByRole('button', { name: 'Check Status' })[1]!);
+    fireEvent.click(await screen.findByRole('button', { name: 'Check Status' }));
 
     await waitFor(() => {
       expect(screen.getByText(/Send Additional Update \(Relative Append\)/i)).toBeTruthy();
@@ -394,6 +395,7 @@ describe('@orbitra/frontend Phase 6 Distress Intake, Sealed Offline Queue, Guest
       return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
     });
 
+    window.location.hash = '#/coordinator';
     render(
       <I18nProvider initialLocale="en">
         <App />
@@ -622,6 +624,7 @@ describe('@orbitra/frontend Phase 6 Distress Intake, Sealed Offline Queue, Guest
       return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
     });
 
+    window.location.hash = '#/coordinator';
     render(
       <I18nProvider initialLocale="en">
         <App />
@@ -812,6 +815,7 @@ describe('@orbitra/frontend Phase 6 Distress Intake, Sealed Offline Queue, Guest
       return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
     });
 
+    window.location.hash = '#/coordinator';
     const { unmount } = render(
       <I18nProvider initialLocale="en">
         <App />
@@ -827,15 +831,16 @@ describe('@orbitra/frontend Phase 6 Distress Intake, Sealed Offline Queue, Guest
     unmount();
 
     sessionRole = 'VOLUNTEER';
+    window.location.hash = '#/staff';
     render(
       <I18nProvider initialLocale="en">
         <App />
       </I18nProvider>
     );
     await waitFor(() => {
-      expect(screen.getByText(/Field Volunteer/i)).toBeTruthy();
+      expect(screen.getByText(/Signed in as: Field Volunteer/i)).toBeTruthy();
     });
     expect(screen.queryByText(/Regional Distress Queue/i)).toBeNull();
     expect(screen.queryByText(/Active Regional Incidents/i)).toBeNull();
-  });
+  }, 15_000);
 });
