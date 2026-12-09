@@ -1,0 +1,14 @@
+{
+  "name": "@orbitra/api-client",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./offlineDb": "./src/offlineDb.ts",
+    "./syncEngine": "./src/syncEngine.ts"
+  },
+  "dependencies": {
+    "@orbitra/shared": "0.2.0"
+  }
+}

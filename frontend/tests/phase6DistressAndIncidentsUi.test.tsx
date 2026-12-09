@@ -190,9 +190,27 @@ describe('@orbitra/frontend Phase 6 Distress Intake, Sealed Offline Queue, Guest
       expect(screen.getByDisplayValue('Chennai')).toBeTruthy();
     });
 
+    // Step 1: Location
     fireEvent.change(screen.getByPlaceholderText('Street / neighborhood'), {
       target: { value: '14 Besant Nagar 2nd Ave' }
     });
+    fireEvent.click(screen.getByRole('button', { name: /Next: Category/i }));
+
+    // Step 2: Explicitly select Category & Urgency (no preselected dangerous defaults)
+    const catSelect = screen.getByLabelText('Need Category') as HTMLSelectElement;
+    const urgSelect = screen.getByLabelText('Urgency Level') as HTMLSelectElement;
+    expect(catSelect.value).toBe('');
+    expect(urgSelect.value).toBe('');
+    fireEvent.change(catSelect, { target: { value: 'EVACUATION' } });
+    fireEvent.change(urgSelect, { target: { value: 'HIGH' } });
+    fireEvent.click(screen.getByRole('button', { name: /Next: People/i }));
+
+    // Step 3: Affected People
+    fireEvent.change(screen.getByLabelText('Affected People'), { target: { value: '2' } });
+    fireEvent.click(screen.getByRole('button', { name: /Next: Contact/i }));
+
+    // Step 4 -> Step 5: Review & Submit
+    fireEvent.click(screen.getByRole('button', { name: /Next: Review/i }));
     fireEvent.click(screen.getByRole('button', { name: 'Request Emergency Help' }));
 
     // First attempt dropped network -> local queue persists with seal key

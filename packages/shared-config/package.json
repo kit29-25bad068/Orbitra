@@ -1,0 +1,11 @@
+{
+  "name": "@orbitra/shared-config",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./portalUrls": "./src/portalUrls.ts",
+    "./tailwindPreset": "./src/tailwindPreset.ts",
+    "./viteBase": "./src/viteBase.ts"
+  }
+}

@@ -7,7 +7,7 @@ export function LanguageSwitcher() {
 
   return (
     <div className="flex items-center gap-2">
-      <label htmlFor="orbitra-language-select" className="text-sm font-semibold text-slate-100">
+      <label htmlFor="orbitra-language-select" className="text-xs font-semibold text-[#77798B]">
         {t('nav.languageLabel')}
       </label>
       <select
@@ -15,7 +15,7 @@ export function LanguageSwitcher() {
         aria-label={t('nav.languageLabel')}
         value={locale}
         onChange={(e) => setLocale(e.target.value as SupportedLocale)}
-        className="min-h-[44px] rounded-md border border-slate-600 bg-slate-800 px-3 py-1.5 text-sm font-medium text-white"
+        className="min-h-[40px] rounded-xl border border-[#EAE8F1] bg-[#F4F2FA] px-3 py-1.5 text-xs font-semibold text-[#25263A] hover:border-[#6257D9]/40 sm:text-sm"
       >
         {SUPPORTED_LOCALES.map((code) => {
           const meta = LOCALE_METADATA[code];

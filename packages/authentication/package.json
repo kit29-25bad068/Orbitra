@@ -1,0 +1,13 @@
+{
+  "name": "@orbitra/authentication",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@orbitra/shared": "0.2.0",
+    "@orbitra/api-client": "0.2.0"
+  }
+}

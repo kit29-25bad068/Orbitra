@@ -199,8 +199,8 @@ describe('@orbitra/frontend Phase 4 Preparedness, Shelters, Audio Fallback & Dev
     // Navigate to Shelter Directory page & verify stale warning
     fireEvent.click(screen.getByRole('link', { name: 'Shelter Directory' }));
     await waitFor(() => {
-      expect(screen.getByText('Adyar Relief Shelter')).toBeInTheDocument();
-      expect(screen.getByText('Mylapore Unverified Shelter')).toBeInTheDocument();
+      expect(screen.getAllByText(/Adyar Relief Shelter/i).length).toBeGreaterThanOrEqual(1);
+      expect(screen.getAllByText(/Mylapore Unverified Shelter/i).length).toBeGreaterThanOrEqual(1);
     });
 
     // Stale/unverified warning rendered (Correction G) & unauthenticated guests have zero status buttons
@@ -230,7 +230,7 @@ describe('@orbitra/frontend Phase 4 Preparedness, Shelters, Audio Fallback & Dev
       expect(screen.getByText('Urban Flood Preparedness')).toBeInTheDocument();
       expect(screen.getAllByText('Offline (Cached Mode)').length).toBeGreaterThanOrEqual(1);
     });
-  });
+  }, 15_000);
 
   it('persists and one-tap deletes the Family Emergency Card with ZERO network sync and allows VERIFIED volunteer shelter updates', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {

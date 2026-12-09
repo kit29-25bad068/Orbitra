@@ -5,14 +5,17 @@
   "description": "ORBITRA — Networked Emergency Response & Action Mobilization (Phase 2 Foundation)",
   "workspaces": [
     "packages/*",
+    "apps/*",
     "backend",
     "frontend"
   ],
   "scripts": {
-    "typecheck": "npm run build -w @orbitra/shared && npm run typecheck -w @orbitra/backend && npm run typecheck -w @orbitra/frontend",
+    "typecheck": "npm run build -w @orbitra/shared && npm run typecheck -w @orbitra/backend && npm run typecheck -w @orbitra/frontend && npm run typecheck:apps",
+    "typecheck:apps": "npm run typecheck -w @orbitra/citizen && npm run typecheck -w @orbitra/volunteer && npm run typecheck -w @orbitra/coordinator && npm run typecheck -w @orbitra/responder && npm run typecheck -w @orbitra/administrator",
     "lint": "eslint .",
     "test": "npm run test -w @orbitra/shared && npm run test -w @orbitra/backend && npm run test -w @orbitra/frontend",
-    "build": "npm run build -w @orbitra/shared && npm run build -w @orbitra/backend && npm run build -w @orbitra/frontend",
+    "build": "npm run build -w @orbitra/shared && npm run build -w @orbitra/backend && npm run build -w @orbitra/frontend && npm run build:apps",
+    "build:apps": "npm run build -w @orbitra/citizen && npm run build -w @orbitra/volunteer && npm run build -w @orbitra/coordinator && npm run build -w @orbitra/responder && npm run build -w @orbitra/administrator",
     "verify:phase2": "npm run lint && npm run typecheck && npm run test && npm run build"
   },
   "devDependencies": {

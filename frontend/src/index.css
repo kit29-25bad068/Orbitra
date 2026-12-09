@@ -2,9 +2,39 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --orb-navy: #25263a;
+  --orb-navy-soft: #31334d;
+  --orb-blue: #6257d9;
+  --orb-accent: #6257d9;
+  --orb-accent-soft: #8b82e8;
+  --orb-teal: #239b73;
+  --orb-bg: #f4f2fa;
+  --orb-surface: #ffffff;
+  --orb-border: #eae8f1;
+  --orb-text: #25263a;
+  --orb-muted: #77798b;
+  --orb-danger: #d94b55;
+  --orb-warning: #e5a33b;
+  --orb-success: #239b73;
+  --orb-info: #4789d8;
+}
+
 @layer base {
+  html {
+    background-color: var(--orb-bg);
+    color: var(--orb-text);
+    font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    background-color: var(--orb-bg);
+    color: var(--orb-text);
+  }
+
   *:focus-visible {
-    outline: 3px solid #1d4ed8;
+    outline: 3px solid var(--orb-accent);
     outline-offset: 2px;
   }
 }

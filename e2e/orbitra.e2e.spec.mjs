@@ -325,6 +325,13 @@ test.describe('ORBITRA Real-Browser E2E Gate (Chromium Chrome + Live Express + L
     const distressSection = page.locator('#distress-report-section');
     await distressSection.getByPlaceholder('Street / neighborhood').fill('22 Marina Loop, Chennai');
     await distressSection.getByPlaceholder('Nearby temple / school / junction').fill('Near Light House');
+    await distressSection.getByRole('button', { name: /Next: Category/i }).click();
+    await distressSection.getByLabel('Need Category').selectOption('EVACUATION');
+    await distressSection.getByLabel('Urgency Level').selectOption('HIGH');
+    await distressSection.getByRole('button', { name: /Next: People/i }).click();
+    await distressSection.getByLabel('Affected People').fill('2');
+    await distressSection.getByRole('button', { name: /Next: Contact/i }).click();
+    await distressSection.getByRole('button', { name: /Next: Review/i }).click();
     await distressSection.getByRole('button', { name: 'Request Emergency Help' }).click();
 
     await expect(distressSection.getByText(/Queued Offline Help Requests/i)).toBeVisible();
@@ -359,14 +366,14 @@ test.describe('ORBITRA Real-Browser E2E Gate (Chromium Chrome + Live Express + L
     await expect(trackerSection.getByText(/Water rising near first floor/)).toBeVisible();
 
     // 2. Coordinator Sign-In, Distress Triage, Incident Create/Verify/Priority Override, Resource & Assignment Dispatch
-    await page.getByRole('navigation', { name: 'Citizen Shell Navigation' }).getByRole('link', { name: 'Admin & Coordinator' }).click();
+    await page.getByRole('navigation', { name: 'Citizen Shell Navigation' }).getByRole('link', { name: 'Staff Portals' }).click();
+    await page.getByRole('button', { name: /Coordinator Login/i }).click();
     const authSection = page.locator('section[aria-labelledby="auth-heading"]');
     await authSection.getByLabel(/Email or Phone/i).fill('coord.e2e@orbitra.local');
     await authSection.getByLabel(/^Password$/i).fill(E2E_PASS);
     await authSection.getByRole('button', { name: /Sign In/i }).click();
 
-    await expect(authSection.getByText(/Meena E2E Coordinator/)).toBeVisible({ timeout: 10_000 });
-    await page.getByRole('navigation', { name: 'Citizen Shell Navigation' }).getByRole('link', { name: 'Coordinator Incidents' }).click();
+    await expect(page.locator('section[aria-labelledby="coord-incidents-heading"]')).toBeVisible({ timeout: 10_000 });
 
     const consoleSection = page.locator('section[aria-labelledby="coord-incidents-heading"]');
     await expect(consoleSection.getByText(refCode)).toBeVisible({ timeout: 10_000 });
@@ -405,17 +412,15 @@ test.describe('ORBITRA Real-Browser E2E Gate (Chromium Chrome + Live Express + L
     await expect(opsSection.getByText(/Evacuate Marina Loop residents/).first()).toBeVisible({ timeout: 10_000 });
 
     // Coordinator logs out -> Responder logs in
-    await page.getByRole('navigation', { name: 'Citizen Shell Navigation' }).getByRole('link', { name: 'Admin & Coordinator' }).click();
-    await authSection.getByRole('button', { name: /Sign Out/i }).click();
+    await page.getByRole('button', { name: 'Log Out' }).click();
+    await page.getByRole('navigation', { name: 'Citizen Shell Navigation' }).getByRole('link', { name: 'Staff Portals' }).click();
+    await page.getByRole('button', { name: /Responder Login/i }).click();
     await expect(authSection.getByLabel(/Email or Phone/i)).toBeVisible();
-
-    await page.getByRole('navigation', { name: 'Citizen Shell Navigation' }).getByRole('link', { name: 'Volunteer & Responder' }).click();
 
     await authSection.getByLabel(/Email or Phone/i).fill('resp.e2e@orbitra.local');
     await authSection.getByLabel(/^Password$/i).fill(E2E_PASS);
     await authSection.getByRole('button', { name: /Sign In/i }).click();
-    await expect(authSection.getByText(/Karthik E2E Responder/)).toBeVisible({ timeout: 10_000 });
-    await page.getByRole('navigation', { name: 'Citizen Shell Navigation' }).getByRole('link', { name: 'Field Tasks' }).click();
+    await expect(page.locator('section[aria-labelledby="responder-tasks-heading"]')).toBeVisible({ timeout: 10_000 });
 
     // 3. Responder Accepts -> Starts -> Goes Offline -> Queues Note -> Server Completes/Cancels -> Reconnect Hits 409 & Purges IDB PII
     const respSection = page.locator('section[aria-labelledby="responder-tasks-heading"]');
@@ -476,8 +481,9 @@ test.describe('ORBITRA Real-Browser E2E Gate (Chromium Chrome + Live Express + L
     expect(idbCounts.distressOutbox).toBe(0);
 
     // Sign out -> all responder offline stores cleared
-    await page.getByRole('navigation', { name: 'Citizen Shell Navigation' }).getByRole('link', { name: 'Volunteer & Responder' }).click();
-    await authSection.getByRole('button', { name: /Sign Out/i }).click();
+    await page.getByRole('button', { name: 'Log Out' }).click();
+    await page.getByRole('navigation', { name: 'Citizen Shell Navigation' }).getByRole('link', { name: 'Staff Portals' }).click();
+    await page.getByRole('button', { name: /Responder Login/i }).click();
     await expect(authSection.getByLabel(/Email or Phone/i)).toBeVisible();
   });
 });

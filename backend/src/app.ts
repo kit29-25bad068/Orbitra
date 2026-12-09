@@ -139,11 +139,32 @@ export function createApp(opts: CreateAppOptions): Express {
   const logger = opts.logger ?? createLogger({ level: opts.config.LOG_LEVEL });
   const app = express();
 
+  const allowedOrigins = new Set<string>([opts.config.APP_ORIGIN]);
+  if (opts.config.ALLOWED_ORIGINS) {
+    for (const raw of opts.config.ALLOWED_ORIGINS.split(',')) {
+      const trimmed = raw.trim();
+      if (trimmed) {
+        allowedOrigins.add(trimmed);
+      }
+    }
+  }
+  if (opts.config.NODE_ENV === 'development') {
+    for (const port of [5173, 5174, 5175, 5176, 5177]) {
+      allowedOrigins.add(`http://localhost:${port}`);
+    }
+  }
+
   app.disable('x-powered-by');
   app.use(helmet());
   app.use(
     cors({
-      origin: opts.config.APP_ORIGIN,
+      origin(origin, callback) {
+        if (!origin || allowedOrigins.has(origin)) {
+          callback(null, true);
+          return;
+        }
+        callback(null, false);
+      },
       credentials: true,
       allowedHeaders: [
         'Content-Type',

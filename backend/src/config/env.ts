@@ -12,6 +12,7 @@ export const EnvSchema = z
     PORT: z.coerce.number().int().min(1).max(65535).default(4000),
     HOST: z.string().min(1).default('127.0.0.1'),
     APP_ORIGIN: z.string().url().default('http://localhost:5173'),
+    ALLOWED_ORIGINS: z.string().optional(),
     LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
     DATABASE_URL: z.string().min(1).optional(),
     SESSION_SECRET: z.string().min(32).optional(),
