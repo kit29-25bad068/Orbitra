@@ -258,3 +258,13 @@ erDiagram
 5. **Batch 05 (Phase 6):** `request_categories`, `distress_requests`, `request_access_tokens`, `distress_request_updates`, `request_status_history`, `request_location_history`, `incidents`, `incident_requests`, `incident_relationships`, `incident_verifications`, `incident_status_history`.
 6. **Batch 06 (Phase 7 — `DB-R03` Fixed Order):** `incident_priority_history`, `resource_categories`, `resources`, `resource_availability`, `response_teams`, `team_members`, `assignments`, `assignment_members`, `assignment_status_history`, `assignment_household_outcomes`, `field_updates`, `resolution_reports`, `resource_inventory_items`, `resource_inventory_movements`.
 7. **Batch 07 (Phase 8–9):** `synchronization_records`, `notifications`, `notification_delivery_logs`, regional/real-ops analytics views.
+
+---
+
+## 5. Database Design Addendum (2026-12-14): Migration `0008` — Citizen Profiles & Quick Emergency (`DEC-04-ADD`)
+
+Completed migrations `0001`–`0007` remain unmodified historical baseline. Reversible forward migration **`0008_batch08_citizen_profiles_and_quick_emergency`** adds:
+- **`users.must_change_password`** (`BOOLEAN NOT NULL DEFAULT FALSE`) for administrator-assisted Citizen account recovery rotation enforcement.
+- **Enums:** `citizen_residence_type`, `citizen_location_type`, `distress_location_source` (`LIVE_GPS`, `SAVED_HOME`, `SAVED_WORKPLACE`, `MANUAL`), `distress_input_mode` (`GUIDED_FORM`, `QUICK_TEXT`, `VOICE_TRANSCRIPT`).
+- **Tables:** `citizen_profiles` (`user_id` PK -> `users(id)`), `citizen_saved_locations` (`location_point geometry(Point, 4326)`, primary home/work partial unique indexes), `citizen_consent_records` (append-only consent ledger), and `citizen_recovery_events` (administrator verification & token lifecycle).
+- **Additive `distress_requests` Columns:** Nullable `submitted_by_user_id` (`users(id)`), `location_source`, `gps_captured_at`, `input_mode`, and consented `profile_snapshot_json` (scrubbed cleanly in `workerEngine.ts` during PII retention anonymization alongside `gps_captured_at`), preserving `chk_distress_usable_location_and_anonymization`.

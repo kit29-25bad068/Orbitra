@@ -205,7 +205,7 @@ export function RoleLoginPage({
 
               {loading ? (
                 <p className="mt-4 text-sm text-slate-600">Checking active session...</p>
-              ) : session ? (
+              ) : session && session.role === expectedRole ? (
                 <div className="mt-4 space-y-4">
                   <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm">
                     <p className="font-bold text-slate-900">
@@ -215,14 +215,6 @@ export function RoleLoginPage({
                       Authenticated Role: <strong>{session.role}</strong>
                     </p>
                   </div>
-
-                  {session.role !== expectedRole ? (
-                    <AlertBanner
-                      tone="warning"
-                      title="Role Portal Mismatch"
-                      description={`Your authenticated account role is ${session.role}. Use your authorized workspace below or sign out to switch accounts.`}
-                    />
-                  ) : null}
 
                   <div className="flex flex-wrap gap-3">
                     <Button
@@ -237,7 +229,31 @@ export function RoleLoginPage({
                   </div>
                 </div>
               ) : (
-                <form onSubmit={handleSubmit} className="mt-4 space-y-4" noValidate>
+                <>
+                  {session && session.role !== expectedRole ? (
+                    <div className="mt-4 space-y-3">
+                      <AlertBanner
+                        tone="warning"
+                        title="Different Browser Session Active"
+                        description={`This browser currently holds a ${session.role} session (${session.fullName}) on localhost. Sign in with your ${expectedRole} credentials below to switch, or sign out.`}
+                      />
+                      <div className="flex flex-wrap gap-2">
+                        {!hideSiblingRoleLinks ? (
+                          <Button
+                            type="button"
+                            onClick={() => onNavigate(getDefaultRouteForRole(session.role))}
+                          >
+                            Open {session.role} Workspace →
+                          </Button>
+                        ) : null}
+                        <Button type="button" variant="secondary" onClick={() => void logout()}>
+                          {t('auth.logoutAction')} ({session.role})
+                        </Button>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  <form onSubmit={handleSubmit} className="mt-4 space-y-4" noValidate>
                   <div>
                     <label
                       htmlFor="role-login-identifier"
@@ -306,9 +322,10 @@ export function RoleLoginPage({
                     </button>
                   </div>
                 </form>
+                </>
               )}
 
-              {showRecovery && !session && (
+              {showRecovery && (!session || session.role !== expectedRole) && (
                 <form
                   onSubmit={handleForgot}
                   className="mt-4 space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4"

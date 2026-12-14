@@ -27,6 +27,7 @@ export const SessionInfoResponseSchema = z.object({
   fullName: z.string().min(1),
   role: PrimaryRoleSchema,
   volunteerVerificationStatus: VolunteerVerificationStatusSchema.nullable(),
+  mustChangePassword: z.boolean().optional(),
   permissions: z.array(z.string()).max(100),
   regionIds: z.array(z.string().uuid()).max(100),
   csrfToken: z.string().min(16),
@@ -127,3 +128,13 @@ export const DistrictSummarySchema = z.object({
   isActive: z.boolean()
 });
 export type DistrictSummary = z.infer<typeof DistrictSummarySchema>;
+
+export const LocalitySummarySchema = z.object({
+  id: z.string().uuid(),
+  regionId: z.string().uuid(),
+  districtId: z.string().uuid(),
+  code: z.string().min(2),
+  nameEn: z.string().min(1),
+  isActive: z.boolean()
+});
+export type LocalitySummary = z.infer<typeof LocalitySummarySchema>;

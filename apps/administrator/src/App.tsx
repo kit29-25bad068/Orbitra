@@ -70,8 +70,9 @@ export function App() {
 
   const route: PageRoute =
     rawRoute === '/' || !ADMIN_ROUTES.has(rawRoute) ? '/admin' : rawRoute;
+  const isAdminSession = session?.role === 'ADMINISTRATOR';
 
-  if (!loading && (!session || route === '/admin-login')) {
+  if (!loading && (!isAdminSession || route === '/admin-login')) {
     return (
       <RoleLoginPage
         expectedRole="ADMINISTRATOR"

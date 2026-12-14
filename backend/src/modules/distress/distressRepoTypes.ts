@@ -2,6 +2,8 @@ import type {
   CoordinatorDistressDetail,
   DistressAppendRequest,
   DistressAppendResponse,
+  DistressInputMode,
+  DistressLocationSource,
   DistressRequestCategory,
   DistressRequestStatus,
   DistressTrackRedactedResponse,
@@ -37,6 +39,10 @@ export interface DistressCreatePersistInput {
   addressText: string | null;
   landmarkText: string | null;
   location: GeoPoint | null;
+  locationSource?: DistressLocationSource;
+  gpsCapturedAt?: Date | null;
+  inputMode?: DistressInputMode;
+  profileSnapshot?: Record<string, unknown> | null;
   contactPhone: string | null;
   contactName: string | null;
   notes: string | null;

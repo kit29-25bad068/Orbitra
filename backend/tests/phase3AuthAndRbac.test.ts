@@ -271,6 +271,11 @@ function createInMemoryPhase3Harness() {
       if (!regions.has(regionId)) return null;
       return districts.get(regionId) ?? [];
     },
+    async listLocalitiesByDistrict(regionId, districtId) {
+      const regDistricts = districts.get(regionId);
+      if (!regDistricts || !regDistricts.some((d) => d.id === districtId)) return null;
+      return [];
+    },
     async createRegion(input) {
       const created: RegionSummary = {
         id: crypto.randomUUID(),

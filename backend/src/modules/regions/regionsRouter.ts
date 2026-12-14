@@ -55,6 +55,22 @@ export function createRegionsRouter(deps: {
     res.status(200).json({ items });
   });
 
+  router.get('/:regionId/districts/:districtId/localities', async (req, res) => {
+    const regionParsed = UuidParamSchema.safeParse(req.params['regionId']);
+    const districtParsed = UuidParamSchema.safeParse(req.params['districtId']);
+    if (!regionParsed.success || !districtParsed.success) {
+      throw AppError.badRequest('regionId and districtId must be valid UUIDs.');
+    }
+    const items = await deps.regionsRepo.listLocalitiesByDistrict(
+      regionParsed.data,
+      districtParsed.data
+    );
+    if (!items) {
+      throw AppError.notFound('District not found in region.');
+    }
+    res.status(200).json({ items });
+  });
+
   router.post(
     '/',
     authorize(guardDeps, {

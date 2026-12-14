@@ -1,5 +1,6 @@
 import type {
   DistrictSummary,
+  LocalitySummary,
   RegionCreateRequest,
   RegionPatchRequest,
   RegionSummary
@@ -20,6 +21,7 @@ export interface RegionsRepository {
   listActiveRegions(): Promise<RegionSummary[]>;
   getRegionById(regionId: string): Promise<RegionSummary | null>;
   listDistrictsByRegion(regionId: string): Promise<DistrictSummary[] | null>;
+  listLocalitiesByDistrict(regionId: string, districtId: string): Promise<LocalitySummary[] | null>;
   createRegion(input: {
     data: RegionCreateRequest;
     actorUserId: string;
@@ -94,6 +96,34 @@ export function createKyselyRegionsRepo(db: Kysely<Phase2Database>): RegionsRepo
         code: d.code,
         nameEn: d.name_en,
         isActive: d.is_active
+      }));
+    },
+
+    async listLocalitiesByDistrict(regionId, districtId) {
+      const districtExists = await db
+        .selectFrom('districts')
+        .select('id')
+        .where('id', '=', districtId)
+        .where('region_id', '=', regionId)
+        .executeTakeFirst();
+      if (!districtExists) return null;
+
+      const rows = await db
+        .selectFrom('localities')
+        .select(['id', 'region_id', 'district_id', 'code', 'name_en', 'is_active'])
+        .where('region_id', '=', regionId)
+        .where('district_id', '=', districtId)
+        .where('is_active', '=', true)
+        .orderBy('name_en', 'asc')
+        .execute();
+
+      return rows.map((l) => ({
+        id: l.id,
+        regionId: l.region_id,
+        districtId: l.district_id,
+        code: l.code,
+        nameEn: l.name_en,
+        isActive: l.is_active
       }));
     },
 

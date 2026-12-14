@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   PERMISSION_CODES,
   PRIMARY_ROLES,
+  type AdminCitizenRecoveryIssueResponse,
+  type AdminCitizenRecoveryItem,
   type AdminUserCreateResponse,
   type AdminUserSummary,
   type AuditLogItem,
@@ -27,6 +29,10 @@ export function AdminGovernancePanel({ selectedRegionId }: AdminGovernancePanelP
   const { session } = useAuth();
 
   const [users, setUsers] = useState<AdminUserSummary[]>([]);
+  const [recoveryRequests, setRecoveryRequests] = useState<AdminCitizenRecoveryItem[]>([]);
+  const [issuedRecovery, setIssuedRecovery] = useState<AdminCitizenRecoveryIssueResponse | null>(null);
+  const [recoveryMethod, setRecoveryMethod] = useState('IN_PERSON_OR_HELPDESK');
+  const [recoveryNotes, setRecoveryNotes] = useState('');
   const [assignments, setAssignments] = useState<RegionAssignmentItem[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [dlqJobs, setDlqJobs] = useState<DlqJobSummary[]>([]);
@@ -67,8 +73,12 @@ export function AdminGovernancePanel({ selectedRegionId }: AdminGovernancePanelP
     setErrorMsg(null);
     try {
       if (canManageUsers) {
-        const uRes = await apiRequest<{ items: AdminUserSummary[] }>('/admin/users');
+        const [uRes, recRes] = await Promise.all([
+          apiRequest<{ items: AdminUserSummary[] }>('/admin/users'),
+          apiRequest<{ items: AdminCitizenRecoveryItem[] }>('/admin/citizens/recovery-requests')
+        ]);
         setUsers(uRes.items ?? []);
+        setRecoveryRequests(recRes.items ?? []);
       }
       if (canManageRegions) {
         const rRes = await apiRequest<{ items: RegionAssignmentItem[] }>('/admin/regions/assignments');
@@ -146,6 +156,40 @@ export function AdminGovernancePanel({ selectedRegionId }: AdminGovernancePanelP
       await loadGovernance();
     } catch (err) {
       setErrorMsg(err instanceof ApiRequestError ? `${err.code}: ${err.message}` : 'User update failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleIssueRecoveryToken = async (userId: string) => {
+    if (recoveryNotes.trim().length < 5) {
+      setErrorMsg('Provide at least 5 characters in verification notes before issuing a Citizen recovery token.');
+      return;
+    }
+    setBusy(true);
+    setErrorMsg(null);
+    setIssuedRecovery(null);
+    try {
+      const res = await apiRequest<AdminCitizenRecoveryIssueResponse>(
+        `/admin/citizens/${userId}/recovery-token`,
+        {
+          method: 'POST',
+          csrfToken: session!.csrfToken,
+          body: {
+            verificationMethod: recoveryMethod.trim() || 'IN_PERSON_OR_HELPDESK',
+            verificationNotes: recoveryNotes.trim(),
+            requirePasswordChangeOnNextLogin: true
+          }
+        }
+      );
+      setIssuedRecovery(res);
+      setRecoveryNotes('');
+      setActionMsg(`Single-use recovery token issued for Citizen ${userId}. Hand off securely.`);
+      await loadGovernance();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof ApiRequestError ? `${err.code}: ${err.message}` : 'Failed to issue recovery token.'
+      );
     } finally {
       setBusy(false);
     }
@@ -300,6 +344,59 @@ export function AdminGovernancePanel({ selectedRegionId }: AdminGovernancePanelP
               </li>
             ))}
           </ul>
+
+          <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
+            <h4 className="font-bold text-slate-900">
+              Admin-Assisted Citizen Account Recovery ({recoveryRequests.length})
+            </h4>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <input
+                type="text"
+                value={recoveryMethod}
+                onChange={(e) => setRecoveryMethod(e.target.value)}
+                placeholder="Verification method (e.g., IN_PERSON_ID_CHECK)"
+                className="min-h-[36px] rounded border border-slate-300 bg-white px-2"
+              />
+              <input
+                type="text"
+                value={recoveryNotes}
+                onChange={(e) => setRecoveryNotes(e.target.value)}
+                placeholder="Verification notes (required before issuing token)"
+                className="min-h-[36px] rounded border border-slate-300 bg-white px-2"
+              />
+            </div>
+            {issuedRecovery ? (
+              <div className="rounded border border-emerald-300 bg-emerald-50 p-2 font-mono text-[11px] text-emerald-950">
+                Token for {issuedRecovery.userId}: <strong>{issuedRecovery.recoveryToken}</strong> (expires{' '}
+                {new Date(issuedRecovery.expiresAt).toLocaleString()})
+              </div>
+            ) : null}
+            {recoveryRequests.length === 0 ? (
+              <p className="text-slate-600">No citizen recovery requests logged.</p>
+            ) : (
+              <ul className="space-y-1">
+                {recoveryRequests.map((reqItem) => (
+                  <li
+                    key={reqItem.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 bg-white p-2"
+                  >
+                    <span>
+                      <strong>{reqItem.fullName}</strong> ({reqItem.phone ?? reqItem.email ?? reqItem.userId}) •{' '}
+                      {reqItem.status}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      disabled={busy}
+                      onClick={() => void handleIssueRecoveryToken(reqItem.userId)}
+                    >
+                      Issue Single-Use Token
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </div>
       ) : null}
 
@@ -342,6 +439,59 @@ export function AdminGovernancePanel({ selectedRegionId }: AdminGovernancePanelP
               </li>
             ))}
           </ul>
+
+          <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
+            <h4 className="font-bold text-slate-900">
+              Admin-Assisted Citizen Account Recovery ({recoveryRequests.length})
+            </h4>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <input
+                type="text"
+                value={recoveryMethod}
+                onChange={(e) => setRecoveryMethod(e.target.value)}
+                placeholder="Verification method (e.g., IN_PERSON_ID_CHECK)"
+                className="min-h-[36px] rounded border border-slate-300 bg-white px-2"
+              />
+              <input
+                type="text"
+                value={recoveryNotes}
+                onChange={(e) => setRecoveryNotes(e.target.value)}
+                placeholder="Verification notes (required before issuing token)"
+                className="min-h-[36px] rounded border border-slate-300 bg-white px-2"
+              />
+            </div>
+            {issuedRecovery ? (
+              <div className="rounded border border-emerald-300 bg-emerald-50 p-2 font-mono text-[11px] text-emerald-950">
+                Token for {issuedRecovery.userId}: <strong>{issuedRecovery.recoveryToken}</strong> (expires{' '}
+                {new Date(issuedRecovery.expiresAt).toLocaleString()})
+              </div>
+            ) : null}
+            {recoveryRequests.length === 0 ? (
+              <p className="text-slate-600">No citizen recovery requests logged.</p>
+            ) : (
+              <ul className="space-y-1">
+                {recoveryRequests.map((reqItem) => (
+                  <li
+                    key={reqItem.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 bg-white p-2"
+                  >
+                    <span>
+                      <strong>{reqItem.fullName}</strong> ({reqItem.phone ?? reqItem.email ?? reqItem.userId}) •{' '}
+                      {reqItem.status}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      disabled={busy}
+                      onClick={() => void handleIssueRecoveryToken(reqItem.userId)}
+                    >
+                      Issue Single-Use Token
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </div>
       ) : null}
 

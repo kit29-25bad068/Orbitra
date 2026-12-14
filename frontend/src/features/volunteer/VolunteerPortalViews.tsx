@@ -18,11 +18,13 @@ import { DataCard } from '../../design-system/DataCard.js';
 export interface VolunteerDashboardViewProps {
   selectedRegionId: string;
   onNavigate: (route: PageRoute) => void;
+  onUnreadCountChange?: (count: number) => void;
 }
 
 export function VolunteerDashboardView({
   selectedRegionId,
-  onNavigate
+  onNavigate,
+  onUnreadCountChange
 }: VolunteerDashboardViewProps) {
   const { session } = useAuth();
   const [profile, setProfile] = useState<VolunteerProfileResponse | null>(null);
@@ -182,6 +184,10 @@ export function VolunteerDashboardView({
           </div>
         )}
       </section>
+
+      <NotificationsPanel
+        {...(onUnreadCountChange ? { onUnreadCountChange } : {})}
+      />
     </div>
   );
 }

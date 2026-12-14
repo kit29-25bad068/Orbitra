@@ -233,6 +233,8 @@ export function createKyselyWorkerEngine(
           notes = NULL,
           location_point = NULL,
           gps_accuracy_m = NULL,
+          gps_captured_at = NULL,
+          profile_snapshot_json = NULL,
           anonymized_at = now(),
           updated_at = now()
       WHERE is_simulated = FALSE

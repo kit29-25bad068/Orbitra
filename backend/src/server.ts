@@ -17,6 +17,7 @@ import {
   createKyselyAuthRepo,
   createKyselySessionRepo
 } from './modules/auth/index.js';
+import { createKyselyCitizensRepo } from './modules/citizens/index.js';
 import { createKyselyDistressRepo } from './modules/distress/index.js';
 import { createKyselyIncidentsRepo } from './modules/incidents/index.js';
 import { createKyselyNotificationsRepo, SseEventBus } from './modules/notifications/index.js';
@@ -68,6 +69,7 @@ async function startServer(): Promise<void> {
   const governanceRepo = createKyselyAdminGovernanceRepo(db, auditRepo);
   const adminUsersRepo = createKyselyAdminUsersRepo(db, auditRepo);
   const regionAssignmentsRepo = createKyselyRegionAssignmentsRepo(db, auditRepo);
+  const citizensRepo = createKyselyCitizensRepo(db);
   const workerEngine = createKyselyWorkerEngine({
     db,
     auditRepo,
@@ -103,6 +105,7 @@ async function startServer(): Promise<void> {
       auditRepo,
       sessionSecret: config.SESSION_SECRET
     },
+    citizensRepo,
     phase4Deps: {
       preparednessRepo,
       sessionRepo,
@@ -140,6 +143,7 @@ async function startServer(): Promise<void> {
       governanceRepo,
       adminUsersRepo,
       regionAssignmentsRepo,
+      citizensRepo,
       idempotencyRepo,
       sessionRepo,
       auditRepo,

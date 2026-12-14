@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import { ALERT_HAZARD_CATEGORIES, AlertHazardCategorySchema } from './phase5.js';
 import { GeoPointSchema } from './phase4.js';
+import {
+  DistressInputModeSchema,
+  DistressLocationSourceSchema
+} from './citizenProfile.js';
 
 export const DISTRESS_REQUEST_CATEGORIES = [
   'EVACUATION',
@@ -162,7 +166,12 @@ const DistressIntakeBaseFields = {
   location: GeoPointSchema.nullable().optional(),
   contactPhone: z.string().trim().min(5).max(20).nullable().optional(),
   contactName: z.string().trim().min(1).max(120).nullable().optional(),
-  notes: z.string().trim().max(1000).nullable().optional()
+  notes: z.string().trim().max(1000).nullable().optional(),
+  locationSource: DistressLocationSourceSchema.default('MANUAL'),
+  gpsCapturedAt: z.string().datetime().nullable().optional(),
+  inputMode: DistressInputModeSchema.default('GUIDED_FORM'),
+  savedLocationId: z.string().uuid().nullable().optional(),
+  includeProfileHouseholdContext: z.boolean().default(false)
 };
 
 function enforceUsableLocation<T extends { addressText?: string | null | undefined; landmarkText?: string | null | undefined; location?: unknown | null | undefined }>(
@@ -187,6 +196,7 @@ export const PublicDistressCreateRequestSchema = z
   })
   .superRefine(enforceUsableLocation);
 export type PublicDistressCreateRequest = z.infer<typeof PublicDistressCreateRequestSchema>;
+export type PublicDistressCreateRequestInput = z.input<typeof PublicDistressCreateRequestSchema>;
 
 export const SimulatedDistressCreateRequestSchema = z
   .object({
@@ -416,3 +426,21 @@ export interface RequestCategoryCatalogItem {
   defaultUrgencyWeight: number;
   sortOrder: number;
 }
+
+export const CitizenHistoryItemSchema = z.object({
+  requestId: z.string().uuid(),
+  referenceCode: z.string().min(1),
+  status: z.string().min(1),
+  categoryCode: DistressRequestCategorySchema,
+  urgencyLevel: DistressUrgencyLevelSchema,
+  affectedCount: z.number().int().min(1),
+  locationSource: DistressLocationSourceSchema,
+  inputMode: DistressInputModeSchema,
+  districtName: z.string().min(1),
+  localityName: z.string().nullable(),
+  locationSummary: z.string().min(1),
+  gpsCapturedAt: z.string().datetime().nullable(),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime()
+});
+export type CitizenHistoryItem = z.infer<typeof CitizenHistoryItemSchema>;

@@ -47,9 +47,9 @@ function createMockSqlClient() {
 }
 
 describe('Phase 2 & 3 SQL Migrations, Runner & Seed Logic', () => {
-  it('loads paired up/down SQL files adhering strictly to Batches 01-07 scope', async () => {
+  it('loads paired up/down SQL files adhering strictly to Batches 01-08 scope', async () => {
     const migrations = await loadMigrations();
-    expect(migrations).toHaveLength(7);
+    expect(migrations).toHaveLength(8);
     const m0001 = migrations[0]!;
     const m0002 = migrations[1]!;
     const m0003 = migrations[2]!;
@@ -57,6 +57,7 @@ describe('Phase 2 & 3 SQL Migrations, Runner & Seed Logic', () => {
     const m0005 = migrations[4]!;
     const m0006 = migrations[5]!;
     const m0007 = migrations[6]!;
+    const m0008 = migrations[7]!;
     expect(m0001.id).toBe('0001_batch01_core_geography_and_infrastructure');
     expect(m0002.id).toBe('0002_batch02_identity_rbac_and_config');
     expect(m0003.id).toBe('0003_batch03_preparedness_and_shelters');
@@ -64,6 +65,7 @@ describe('Phase 2 & 3 SQL Migrations, Runner & Seed Logic', () => {
     expect(m0005.id).toBe('0005_batch05_distress_and_incidents');
     expect(m0006.id).toBe('0006_batch06_prioritization_resources_assignments');
     expect(m0007.id).toBe('0007_batch07_sync_notifications_and_analytics');
+    expect(m0008.id).toBe('0008_batch08_citizen_profiles_and_quick_emergency');
 
     const batch01Tables = [
       'regions',
@@ -204,9 +206,22 @@ describe('Phase 2 & 3 SQL Migrations, Runner & Seed Logic', () => {
     expect(m0007.upSql).toContain('CREATE OR REPLACE FUNCTION orbitra_purge_simulated_data');
     expect(m0007.downSql).toContain('DROP FUNCTION IF EXISTS orbitra_purge_simulated_data');
     expect(m0007.downSql).toContain('DROP VIEW IF EXISTS v_regional_operational_analytics');
+
+    const batch08Tables = [
+      'citizen_profiles',
+      'citizen_saved_locations',
+      'citizen_consent_records',
+      'citizen_recovery_events'
+    ];
+    for (const tbl of batch08Tables) {
+      expect(m0008.upSql).toContain(`CREATE TABLE ${tbl}`);
+      expect(m0008.downSql).toContain(`DROP TABLE IF EXISTS ${tbl}`);
+    }
+    expect(m0008.upSql).toContain('ADD COLUMN must_change_password');
+    expect(m0008.upSql).toContain('ADD COLUMN location_source');
   });
 
-  it('supports idempotent up-migration, Batch 01-07 seed invocation, and clean down rollback in runner', async () => {
+  it('supports idempotent up-migration, Batch 01-08 seed invocation, and clean down rollback in runner', async () => {
     const mock = createMockSqlClient();
     const firstUp = await migrateUp(mock.client);
     expect(firstUp.applied).toEqual([
@@ -216,7 +231,8 @@ describe('Phase 2 & 3 SQL Migrations, Runner & Seed Logic', () => {
       '0004_batch04_alerts_and_localization',
       '0005_batch05_distress_and_incidents',
       '0006_batch06_prioritization_resources_assignments',
-      '0007_batch07_sync_notifications_and_analytics'
+      '0007_batch07_sync_notifications_and_analytics',
+      '0008_batch08_citizen_profiles_and_quick_emergency'
     ]);
     expect(firstUp.skipped).toEqual([]);
 
@@ -229,7 +245,8 @@ describe('Phase 2 & 3 SQL Migrations, Runner & Seed Logic', () => {
       '0004_batch04_alerts_and_localization',
       '0005_batch05_distress_and_incidents',
       '0006_batch06_prioritization_resources_assignments',
-      '0007_batch07_sync_notifications_and_analytics'
+      '0007_batch07_sync_notifications_and_analytics',
+      '0008_batch08_citizen_profiles_and_quick_emergency'
     ]);
 
     const seedGeo = await seedTamilNaduDemoGeography(mock.client);
@@ -257,6 +274,8 @@ describe('Phase 2 & 3 SQL Migrations, Runner & Seed Logic', () => {
     const seedPhase7 = await seedResourceCategories(mock.client);
     expect(seedPhase7.categoriesSeeded).toBe(8);
 
+    const down8 = await migrateDownLast(mock.client);
+    expect(down8.rolledBack).toBe('0008_batch08_citizen_profiles_and_quick_emergency');
     const down7 = await migrateDownLast(mock.client);
     expect(down7.rolledBack).toBe('0007_batch07_sync_notifications_and_analytics');
     const down6 = await migrateDownLast(mock.client);

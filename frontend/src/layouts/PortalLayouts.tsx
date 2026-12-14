@@ -9,6 +9,7 @@ export interface NavItem {
   route: PageRoute;
   label: string;
   accent?: 'danger' | 'default';
+  badgeCount?: number;
 }
 
 export interface CrossPortalLink {
@@ -156,9 +157,14 @@ export function PortalLayout({
                       href={`#${item.route}`}
                       aria-current={currentRoute === item.route ? 'page' : undefined}
                       onClick={(e) => handleNavClick(e, item.route)}
-                      className={`flex w-full ${linkClass(item.route, item.accent ?? 'default')}`}
+                      className={`flex w-full items-center justify-between ${linkClass(item.route, item.accent ?? 'default')}`}
                     >
-                      {item.label}
+                      <span>{item.label}</span>
+                      {typeof item.badgeCount === 'number' && item.badgeCount > 0 && (
+                        <span className="ml-2 inline-flex min-w-[20px] items-center justify-center rounded-full bg-rose-600 px-1.5 py-0.5 text-[11px] font-bold text-white">
+                          {item.badgeCount}
+                        </span>
+                      )}
                     </a>
                   ))}
                 </div>

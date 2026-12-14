@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { sql, type Kysely, type Transaction } from 'kysely';
 import {
   DEFAULT_ROLE_PERMISSIONS,
+  normalizeMobileNumber,
   type PrimaryRole,
   type VolunteerProfileResponse,
   type VolunteerVerificationStatus
@@ -55,6 +56,7 @@ async function loadUserAuthContext(
     account_status: 'ACTIVE' | 'SUSPENDED' | 'DEACTIVATED';
     failed_login_count: number;
     locked_until: Date | null;
+    must_change_password?: boolean;
   }
 ): Promise<AuthUserRecord | null> {
   const roleRow = await db
@@ -103,6 +105,7 @@ async function loadUserAuthContext(
     accountStatus: userRow.account_status,
     failedLoginCount: userRow.failed_login_count,
     lockedUntil: userRow.locked_until,
+    mustChangePassword: Boolean(userRow.must_change_password),
     role: roleRow.roleCode as PrimaryRole,
     permissions,
     regionIds: Array.from(new Set(regionRows.map((r) => r.region_id))),
@@ -128,7 +131,8 @@ export function createKyselySessionRepo(db: Kysely<Phase2Database>): SessionRepo
           'u.full_name',
           'u.account_status',
           'u.failed_login_count',
-          'u.locked_until'
+          'u.locked_until',
+          'u.must_change_password'
         ])
         .where('s.token_hash', '=', tokenHash)
         .where('s.revoked_at', 'is', null)
@@ -143,7 +147,8 @@ export function createKyselySessionRepo(db: Kysely<Phase2Database>): SessionRepo
         full_name: sess.full_name,
         account_status: sess.account_status,
         failed_login_count: sess.failed_login_count,
-        locked_until: sess.locked_until
+        locked_until: sess.locked_until,
+        must_change_password: sess.must_change_password
       });
       if (!authCtx) return null;
 
@@ -154,6 +159,7 @@ export function createKyselySessionRepo(db: Kysely<Phase2Database>): SessionRepo
         role: authCtx.role,
         accountStatus: authCtx.accountStatus,
         volunteerVerificationStatus: authCtx.volunteerVerificationStatus,
+        mustChangePassword: Boolean(authCtx.mustChangePassword),
         permissions: authCtx.permissions,
         regionIds: authCtx.regionIds,
         csrfTokenHash: sess.csrfTokenHash,
@@ -178,11 +184,16 @@ export function createKyselyAuthRepo(db: Kysely<Phase2Database>): AuthRepository
     async findUserByIdentifier(identifier) {
       const normalized = identifier.trim();
       const lowerNormalized = normalized.toLowerCase();
+      const normalizedPhone = normalizeMobileNumber(normalized);
       const user = await db
         .selectFrom('users')
         .selectAll()
         .where((eb) =>
-          eb.or([sql<boolean>`lower(email) = ${lowerNormalized}`, eb('phone', '=', normalized)])
+          eb.or([
+            sql<boolean>`lower(email) = ${lowerNormalized}`,
+            eb('phone', '=', normalized),
+            eb('phone', '=', normalizedPhone)
+          ])
         )
         .executeTakeFirst();
       if (!user) return null;
@@ -225,11 +236,12 @@ export function createKyselyAuthRepo(db: Kysely<Phase2Database>): AuthRepository
         await recordTransactionalAuditEvent(createKyselyAuditOutboxRepo(trx), {
           aggregateType: 'session',
           aggregateId: sess.id,
-          actorType: 'STAFF_USER',
-          actorUserId: input.userId,
+          actorType: input.role === 'CITIZEN' ? 'CITIZEN_PUBLIC' : 'STAFF_USER',
+          actorUserId: input.role === 'CITIZEN' ? null : input.userId,
           actorRole: input.role,
           regionId: input.regionId,
           actionCode: 'AUTH_LOGIN_SUCCESS',
+          ...(input.role === 'CITIZEN' ? { metadata: { citizenUserId: input.userId } } : {}),
           correlationId: input.correlationId
         });
       });
@@ -249,10 +261,11 @@ export function createKyselyAuthRepo(db: Kysely<Phase2Database>): AuthRepository
           await recordTransactionalAuditEvent(createKyselyAuditOutboxRepo(trx), {
             aggregateType: 'session',
             aggregateId: updated.id,
-            actorType: 'STAFF_USER',
-            actorUserId: input.userId,
+            actorType: input.role === 'CITIZEN' ? 'CITIZEN_PUBLIC' : 'STAFF_USER',
+            actorUserId: input.role === 'CITIZEN' ? null : input.userId,
             actorRole: input.role,
             actionCode: 'AUTH_LOGOUT',
+            ...(input.role === 'CITIZEN' ? { metadata: { citizenUserId: input.userId } } : {}),
             correlationId: input.correlationId
           });
         }
@@ -311,9 +324,17 @@ export function createKyselyAuthRepo(db: Kysely<Phase2Database>): AuthRepository
             password_hash: input.newPasswordHash,
             failed_login_count: 0,
             locked_until: null,
+            must_change_password: false,
             updated_at: new Date()
           })
           .where('id', '=', payload.userId)
+          .execute();
+
+        await trx
+          .updateTable('citizen_recovery_events')
+          .set({ status: 'COMPLETED', resolved_at: new Date() })
+          .where('user_id', '=', payload.userId)
+          .where('status', '=', 'TOKEN_ISSUED')
           .execute();
 
         // Revoke ALL active sessions on password reset (04_RBAC_PERMISSION_MATRIX.md §2.2)

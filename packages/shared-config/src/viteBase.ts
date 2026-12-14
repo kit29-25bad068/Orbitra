@@ -37,7 +37,7 @@ export function createPortalViteConfig(opts: PortalViteOptions): UserConfig {
           runtimeCaching: [
             {
               urlPattern:
-                /^\/api\/v1\/(auth|coordinator|admin|incidents|resources|inventory|teams|assignments|notifications|analytics)\//i,
+                /^\/api\/v1\/(auth|citizens|coordinator|admin|incidents|resources|inventory|teams|assignments|notifications|analytics)\//i,
               handler: 'NetworkOnly'
             },
             {

@@ -1,5 +1,11 @@
-import type { Kysely } from 'kysely';
-import { NotificationItemSchema, type NotificationItem, type NotificationReadResponse } from '@orbitra/shared';
+import { sql, type Kysely } from 'kysely';
+import {
+  NotificationDetailResponseSchema,
+  NotificationItemSchema,
+  PERMISSION_CODES,
+  type NotificationItem,
+  type NotificationReadResponse
+} from '@orbitra/shared';
 import type { Phase2Database } from '../../db/types.js';
 import type {
   CreateNotificationInput,
@@ -160,6 +166,223 @@ export function createKyselyNotificationsRepo(db: Kysely<Phase2Database>): Notif
       return {
         id: existing.id,
         readAt: now.toISOString()
+      };
+    },
+
+    async getNotificationDetailForActor(params: {
+      notificationId: string;
+      userId: string;
+      role: string;
+      permissions: readonly string[];
+      allowedRegionIds: readonly string[];
+      allowGlobal: boolean;
+      volunteerVerificationStatus: string | null;
+      includeSimulated: boolean;
+    }) {
+      const row = await db
+        .selectFrom('notifications as n')
+        .leftJoin('notification_delivery_logs as l', 'l.notification_id', 'n.id')
+        .select([
+          'n.id',
+          'n.event_seq',
+          'n.region_id',
+          'n.recipient_user_id',
+          'n.distress_request_id',
+          'n.alert_id',
+          'n.channel',
+          'n.event_type',
+          'n.is_simulated',
+          'n.payload_json',
+          'n.read_at',
+          'n.created_at',
+          'l.delivery_status'
+        ])
+        .where('n.id', '=', params.notificationId)
+        .executeTakeFirst();
+
+      if (!row) {
+        return { status: 'NOT_FOUND' as const };
+      }
+
+      if (!params.allowGlobal) {
+        const isRecipient = row.recipient_user_id === params.userId;
+        const isRegion =
+          row.region_id !== null && params.allowedRegionIds.includes(row.region_id);
+        if (!isRecipient && !isRegion) {
+          return { status: 'NOT_FOUND' as const };
+        }
+      }
+
+      if (row.is_simulated) {
+        if (
+          !params.includeSimulated ||
+          !params.permissions.includes(PERMISSION_CODES.SIMULATION_READ)
+        ) {
+          return { status: 'NOT_FOUND' as const };
+        }
+      }
+
+      const notification = NotificationItemSchema.parse({
+        id: row.id,
+        eventSeq: Number(row.event_seq),
+        regionId: row.region_id,
+        recipientUserId: row.recipient_user_id,
+        distressRequestId: row.distress_request_id,
+        alertId: row.alert_id,
+        channel: row.channel,
+        eventType: row.event_type,
+        isSimulated: row.is_simulated,
+        payload: row.payload_json,
+        ...(row.delivery_status ? { deliveryStatus: row.delivery_status } : {}),
+        readAt: row.read_at ? new Date(row.read_at).toISOString() : null,
+        createdAt: new Date(row.created_at).toISOString()
+      });
+
+      let distressSummary = null;
+      if (row.distress_request_id) {
+        const dr = await db
+          .selectFrom('distress_requests as dr')
+          .leftJoin('districts as d', 'd.id', 'dr.district_id')
+          .leftJoin('localities as loc', 'loc.id', 'dr.locality_id')
+          .select([
+            'dr.id',
+            'dr.region_id',
+            'dr.reference_code',
+            'dr.category_code',
+            'dr.effective_urgency_level',
+            'dr.status',
+            'dr.effective_affected_count',
+            'dr.has_medical_need',
+            'dr.has_infant',
+            'dr.has_elderly',
+            'dr.has_mobility_need',
+            'dr.location_source',
+            'dr.created_at',
+            'dr.anonymized_at',
+            'dr.contact_name',
+            'dr.contact_phone',
+            'dr.address_text',
+            'dr.landmark_text',
+            'dr.notes',
+            'd.name_en as district_name',
+            'loc.name_en as locality_name',
+            sql<number | null>`CASE WHEN dr.location_point IS NOT NULL THEN ST_X(dr.location_point) ELSE NULL END`.as(
+              'lng'
+            ),
+            sql<number | null>`CASE WHEN dr.location_point IS NOT NULL THEN ST_Y(dr.location_point) ELSE NULL END`.as(
+              'lat'
+            )
+          ])
+          .where('dr.id', '=', row.distress_request_id)
+          .where('dr.is_simulated', '=', row.is_simulated)
+          .executeTakeFirst();
+
+        if (dr) {
+          let piiAccessGranted = false;
+          if (
+            params.role === 'COORDINATOR' &&
+            params.permissions.includes(PERMISSION_CODES.DISTRESS_READ_REGION) &&
+            params.allowedRegionIds.includes(dr.region_id)
+          ) {
+            piiAccessGranted = true;
+          } else if (
+            params.role === 'FIELD_RESPONDER' ||
+            (params.role === 'VOLUNTEER' && params.volunteerVerificationStatus === 'VERIFIED')
+          ) {
+            const activeAssignment = await db
+              .selectFrom('assignment_members as am')
+              .innerJoin('assignments as a', 'a.id', 'am.assignment_id')
+              .innerJoin('incident_requests as ir', 'ir.incident_id', 'a.incident_id')
+              .select(['a.id'])
+              .where('am.user_id', '=', params.userId)
+              .where('am.is_active', '=', true)
+              .where('am.revoked_at', 'is', null)
+              .where('a.status', 'in', ['ASSIGNED', 'ACCEPTED', 'IN_PROGRESS'])
+              .where('ir.distress_request_id', '=', dr.id)
+              .where('ir.link_status', '=', 'ACTIVE')
+              .limit(1)
+              .executeTakeFirst();
+            piiAccessGranted = Boolean(activeAssignment);
+          }
+
+          const anonymized = dr.anonymized_at !== null;
+          let piiRestrictionReason: string | null = null;
+          if (!piiAccessGranted) {
+            piiRestrictionReason =
+              'Caller name, contact phone, exact street address, GPS coordinates, and situation notes are restricted to Regional Coordinators and VERIFIED responders actively assigned to this incident.';
+          } else if (anonymized) {
+            piiRestrictionReason =
+              'Caller contact and street details were anonymized per data retention policy.';
+          }
+
+          const canShowPii = piiAccessGranted && !anonymized;
+          distressSummary = {
+            id: dr.id,
+            referenceCode: dr.reference_code,
+            categoryCode: dr.category_code,
+            urgencyLevel: dr.effective_urgency_level,
+            status: dr.status,
+            affectedCount: dr.effective_affected_count,
+            hasMedicalNeed: dr.has_medical_need,
+            hasInfant: dr.has_infant,
+            hasElderly: dr.has_elderly,
+            hasMobilityNeed: dr.has_mobility_need,
+            locationSource: dr.location_source,
+            districtName: dr.district_name ?? null,
+            localityName: dr.locality_name ?? null,
+            submittedAt: new Date(dr.created_at).toISOString(),
+            anonymized,
+            piiAccessGranted,
+            piiRestrictionReason,
+            contactName: canShowPii ? dr.contact_name : null,
+            contactPhone: canShowPii ? dr.contact_phone : null,
+            addressText: canShowPii ? dr.address_text : null,
+            landmarkText: canShowPii ? dr.landmark_text : null,
+            notes: canShowPii ? dr.notes : null,
+            location:
+              canShowPii && dr.lat !== null && dr.lng !== null
+                ? { lat: Number(dr.lat), lng: Number(dr.lng) }
+                : null
+          };
+        }
+      }
+
+      let alertSummary = null;
+      if (row.alert_id) {
+        const alertRow = await db
+          .selectFrom('alerts')
+          .select([
+            'id',
+            'hazard_category',
+            'severity',
+            'status',
+            'official_title',
+            'official_body',
+            'issued_at'
+          ])
+          .where('id', '=', row.alert_id)
+          .where('is_simulated', '=', row.is_simulated)
+          .executeTakeFirst();
+        if (alertRow) {
+          alertSummary = {
+            id: alertRow.id,
+            hazardCategory: alertRow.hazard_category,
+            severity: alertRow.severity,
+            status: alertRow.status,
+            officialTitle: alertRow.official_title,
+            officialBody: alertRow.official_body,
+            issuedAt: alertRow.issued_at ? new Date(alertRow.issued_at).toISOString() : null
+          };
+        }
+      }
+
+      return {
+        status: 'OK' as const,
+        detail: NotificationDetailResponseSchema.parse({
+          notification,
+          distressSummary,
+          alertSummary
+        })
       };
     }
   };

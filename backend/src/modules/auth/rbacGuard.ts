@@ -25,6 +25,7 @@ export interface AuthenticatedPrincipal {
   role: PrimaryRole;
   accountStatus: 'ACTIVE' | 'SUSPENDED' | 'DEACTIVATED';
   volunteerVerificationStatus: VolunteerVerificationStatus | null;
+  mustChangePassword?: boolean;
   permissions: readonly string[];
   regionIds: readonly string[];
   csrfTokenHash: string;

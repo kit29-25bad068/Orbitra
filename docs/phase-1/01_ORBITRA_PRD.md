@@ -97,3 +97,12 @@ This Phase 1 PRD translates the approved Phase 0 baseline into deterministic eng
 | `NFR-AUD-01` | Audit Reliability | `100%` of committed sensitive mutations produce an `audit_outbox` / `audit_logs` record in the same ACID transaction. | Transactional rollback/commit tests (Phase 2–9) |
 | `NFR-COMP-01` | Accessibility | WCAG 2.1 AA automated checks (`axe-core`) pass with 0 critical violations across all 6 languages. | Playwright + `axe-core` (Phase 4–10) |
 | `NFR-COMP-02` | Legal / DPDP Gate | Formal retention/anonymization schedule specified in `08_SECURITY_AND_PRIVACY.md`; live citizen launch gated on legal review (`DEC-12`). | Legal review sign-off checklist (Phase 10) |
+
+---
+
+## 4. Product Requirements Addendum (2026-12-14): Citizen Emergency Profile & Quick Emergency (`DEC-04-ADD`)
+
+Historical Section 1.1 (`DEC-04` deferral of optional citizen registration) is preserved verbatim above as the Phase 0/1 baseline. Under Project Owner Authorization `DEC-04-ADD`:
+- **`FR-CIT-01` (Two-Path Citizen Landing Experience):** Citizen Portal highlights (1) **Quick Emergency** (zero-login, fresh GPS attempt with manual/district/village fallback and optional editable browser SpeechRecognition transcript) and (2) **My ORBITRA Citizen Account** (optional registration/login/recovery/profile), while preserving `/report`, `/track`, `/alerts`, `/preparedness`, `/shelters`, and IndexedDB-only `/family-card` (`DEC-08`).
+- **`FR-CIT-02` (Location Source Provenance):** Every emergency report explicitly distinguishes `LIVE_GPS` (captured on submission with `gps_captured_at` & accuracy) from `SAVED_HOME`, `SAVED_WORKPLACE`, and `MANUAL` entries; saved locations never silently act as live coordinates.
+- **`FR-CIT-03` (Minimal Household Context & Ownership History):** Consented `household_member_count` + `residence_type` snapshots attach to distress reports only when opted in (`includeProfileHouseholdContext=true`); Citizen history exposes strictly the authenticated Citizen's own reports with zero internal operational notes. **Household exposure notifications remain deferred**, and production Citizen data collection remains gated on `DEC-12` DPDP legal approval.

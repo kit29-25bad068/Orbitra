@@ -1,6 +1,10 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { NotificationReadResponseSchema, PERMISSION_CODES } from '@orbitra/shared';
+import {
+  NotificationDetailResponseSchema,
+  NotificationReadResponseSchema,
+  PERMISSION_CODES
+} from '@orbitra/shared';
 import { AppError } from '../../lib/errors.js';
 import type { AuditOutboxRepository } from '../audit/index.js';
 import { authorize, type SessionRepository } from '../auth/index.js';
@@ -90,6 +94,59 @@ export function createNotificationsRouter(deps: NotificationsRouterDeps): Router
         throw AppError.notFound('Notification not found or outside authorized scope.');
       }
       res.status(200).json(NotificationReadResponseSchema.parse(updated));
+    }
+  );
+
+  router.get(
+    '/:notificationId/detail',
+    authorize(guardDeps, {
+      allowedRoles: ['VOLUNTEER', 'COORDINATOR', 'FIELD_RESPONDER', 'ADMINISTRATOR'],
+      allowGlobalAdmin: true
+    }),
+    async (req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      const parsedId = UuidSchema.safeParse(req.params['notificationId']);
+      if (!parsedId.success) {
+        throw AppError.badRequest('notificationId must be a valid UUID.');
+      }
+      const principal = req.authPrincipal!;
+      const rawIncludeSim = req.query['includeSimulated'];
+      let includeSimulated = false;
+      if (rawIncludeSim === 'true') {
+        if (!principal.permissions.includes(PERMISSION_CODES.SIMULATION_READ)) {
+          throw AppError.forbidden(
+            'simulation:read permission is required to view simulated notifications.'
+          );
+        }
+        includeSimulated = true;
+      } else if (
+        rawIncludeSim !== undefined &&
+        rawIncludeSim !== '' &&
+        rawIncludeSim !== 'false'
+      ) {
+        throw AppError.badRequest('includeSimulated must be true or false.');
+      }
+
+      const result = await deps.notificationsRepo.getNotificationDetailForActor({
+        notificationId: parsedId.data,
+        userId: principal.userId,
+        role: principal.role,
+        permissions: [...principal.permissions],
+        allowedRegionIds: [...principal.regionIds],
+        allowGlobal: principal.role === 'ADMINISTRATOR',
+        volunteerVerificationStatus: principal.volunteerVerificationStatus ?? null,
+        includeSimulated
+      });
+      if (result.status === 'FORBIDDEN_SIMULATION') {
+        throw AppError.forbidden(
+          'simulation:read permission is required to view simulated notifications.'
+        );
+      }
+      if (result.status === 'NOT_FOUND') {
+        throw AppError.notFound('Notification not found or outside authorized scope.');
+      }
+
+      res.status(200).json(NotificationDetailResponseSchema.parse(result.detail));
     }
   );
 

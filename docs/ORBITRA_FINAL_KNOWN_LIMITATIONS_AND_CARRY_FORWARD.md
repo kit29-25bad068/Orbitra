@@ -44,3 +44,11 @@
 1. Provision production/staging PostgreSQL 16+ / PostGIS 3.4+ with production connection pooling, run `k6` (`scripts/perf/distress-surge.k6.js`), and validate `>= 100 req/s` (`p95 <= 500 ms`).
 2. Complete formal DPDP Act (2023) legal review and publish final privacy/retention notices.
 3. Complete TRAI DLT registration and verified external CAP feed/email transport integrations only under explicit future authorization.
+
+---
+
+## Carry-Forward Update (2026-12-14): Citizen Emergency Profile & Quick Emergency (`DEC-04-ADD`)
+
+1. **Implemented Additive Features:** Optional Citizen accounts, admin-assisted Citizen recovery (`SMS_ENABLED=false` & no email provider -> no fake OTP), household member count & residence type, saved Home/Work/Other locations, fresh `LIVE_GPS` vs saved-location distinction, Quick Emergency (`/quick-emergency`), editable browser Web Speech API dictation (zero AI/audio uploads), and ownership-scoped emergency history.
+2. **Intentionally Deferred:** Household exposure notifications remain deferred until verified spatial hazard polygons are approved (district/locality matching is disallowed); raw audio/photo distress attachments remain deferred (`DEC-02`).
+3. **Production Gate Unchanged (`DEC-12`):** Production deployment or real citizen data onboarding remains **NOT AUTHORIZED** until DPDP Act (2023) legal review, TRAI DLT / transport approvals, and load-test targets (`100 req/s` `p95 <= 500 ms`) are signed off.

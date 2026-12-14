@@ -6,6 +6,7 @@ export * from './modules/alerts/index.js';
 export * from './modules/assignments/index.js';
 export * from './modules/audit/index.js';
 export * from './modules/auth/index.js';
+export * from './modules/citizens/index.js';
 export * from './modules/distress/index.js';
 export * from './modules/health/index.js';
 export * from './modules/incidents/index.js';

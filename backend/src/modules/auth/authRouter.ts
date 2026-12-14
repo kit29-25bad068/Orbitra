@@ -8,6 +8,7 @@ import {
 import { AppError } from '../../lib/errors.js';
 import type { RequestWithCorrelation } from '../../middleware/correlationId.js';
 import { recordTransactionalAuditEvent, type AuditOutboxRepository } from '../audit/index.js';
+import { AdaptiveDualKeyRateLimiter } from '../distress/index.js';
 import type { AuthRepository } from './authRepoTypes.js';
 import {
   deriveSessionCsrfToken,
@@ -39,8 +40,14 @@ export interface AuthRouterDeps {
 
 export function createAuthRouter(deps: AuthRouterDeps): Router {
   const router = Router();
+  const loginLimiter = new AdaptiveDualKeyRateLimiter({ maxPerDevice: 40, maxPerSubnet: 200 });
 
   router.post('/login', async (req, res) => {
+    loginLimiter.consumeOrThrow({
+      routeKey: 'auth_login',
+      ip: req.ip,
+      deviceToken: req.header('X-Client-Device-Token')
+    });
     const body = LoginRequestSchema.parse(req.body);
     const correlationId = (req as RequestWithCorrelation).correlationId!;
     const user = await deps.authRepo.findUserByIdentifier(body.identifier);
@@ -114,6 +121,7 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
       fullName: user.fullName,
       role: user.role,
       volunteerVerificationStatus: user.volunteerVerificationStatus,
+      mustChangePassword: Boolean(user.mustChangePassword),
       permissions: user.permissions,
       regionIds: user.regionIds,
       csrfToken,
@@ -132,7 +140,7 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
         ...(deps.auditRepo ? { auditRepo: deps.auditRepo } : {})
       },
       {
-        allowedRoles: ['VOLUNTEER', 'COORDINATOR', 'FIELD_RESPONDER', 'ADMINISTRATOR'],
+        allowedRoles: ['CITIZEN', 'VOLUNTEER', 'COORDINATOR', 'FIELD_RESPONDER', 'ADMINISTRATOR'],
         allowGlobalAdmin: true
       }
     ),
@@ -164,7 +172,7 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
         ...(deps.auditRepo ? { auditRepo: deps.auditRepo } : {})
       },
       {
-        allowedRoles: ['VOLUNTEER', 'COORDINATOR', 'FIELD_RESPONDER', 'ADMINISTRATOR'],
+        allowedRoles: ['CITIZEN', 'VOLUNTEER', 'COORDINATOR', 'FIELD_RESPONDER', 'ADMINISTRATOR'],
         allowGlobalAdmin: true
       }
     ),
@@ -176,6 +184,7 @@ export function createAuthRouter(deps: AuthRouterDeps): Router {
         fullName: p.fullName,
         role: p.role,
         volunteerVerificationStatus: p.volunteerVerificationStatus,
+        mustChangePassword: Boolean(p.mustChangePassword),
         permissions: [...p.permissions],
         regionIds: [...p.regionIds],
         csrfToken,

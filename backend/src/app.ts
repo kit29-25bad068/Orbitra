@@ -28,6 +28,7 @@ import {
   type AuthRepository,
   type SessionRepository
 } from './modules/auth/index.js';
+import { createCitizensRouter, type CitizenRepository } from './modules/citizens/index.js';
 import {
   createCoordinatorDistressRouter,
   createPublicDistressRouter,
@@ -117,6 +118,7 @@ export interface Phase9RouteDeps {
   governanceRepo: AdminGovernanceRepository;
   adminUsersRepo: AdminUsersRepository;
   regionAssignmentsRepo: RegionAssignmentsRepository;
+  citizensRepo?: CitizenRepository;
   idempotencyRepo: IdempotencyRepository;
   sessionRepo: SessionRepository;
   sessionSecret: string;
@@ -127,6 +129,7 @@ export interface CreateAppOptions {
   config: AppConfig;
   logger?: Logger;
   readinessDeps: ReadinessProbeDeps;
+  citizensRepo?: CitizenRepository;
   phase3Deps?: Phase3RouteDeps;
   phase4Deps?: Phase4RouteDeps;
   phase5Deps?: Phase5RouteDeps;
@@ -237,6 +240,19 @@ export function createApp(opts: CreateAppOptions): Express {
         ...(auditRepo ? { auditRepo } : {})
       })
     );
+    if (opts.citizensRepo) {
+      app.use(
+        '/api/v1/citizens',
+        createCitizensRouter({
+          citizensRepo: opts.citizensRepo,
+          authRepo,
+          sessionRepo,
+          sessionSecret,
+          cookieSecure,
+          ...(auditRepo ? { auditRepo } : {})
+        })
+      );
+    }
   }
 
   // Phase 4 Routes (/api/v1/preparedness, /api/v1/audio-clips, /api/v1/shelters)
@@ -317,6 +333,14 @@ export function createApp(opts: CreateAppOptions): Express {
       idempotencyTtlHours: opts.config.IDEMPOTENCY_TTL_HOURS,
       ...(auditRepo ? { auditRepo } : {}),
       ...(rateLimiter ? { rateLimiter } : {}),
+      ...(opts.citizensRepo
+        ? {
+            resolveCitizenProfileSnapshot: (input: {
+              userId: string;
+              savedLocationId?: string | null | undefined;
+            }) => opts.citizensRepo!.buildConsentedDistressSnapshot(input)
+          }
+        : {}),
       onDistressEvent: (ev: {
         eventType: string;
         regionId: string;
@@ -499,12 +523,14 @@ export function createApp(opts: CreateAppOptions): Express {
         auditRepo: p9.auditRepo
       })
     );
+    const adminCitizensRepo = p9.citizensRepo ?? opts.citizensRepo;
     app.use(
       '/api/v1/admin',
       createAdminRouter({
         governanceRepo: p9.governanceRepo,
         adminUsersRepo: p9.adminUsersRepo,
         regionAssignmentsRepo: p9.regionAssignmentsRepo,
+        ...(adminCitizensRepo ? { citizensRepo: adminCitizensRepo } : {}),
         idempotencyRepo: p9.idempotencyRepo,
         idempotencyTtlHours: opts.config.IDEMPOTENCY_TTL_HOURS,
         sessionRepo: p9.sessionRepo,

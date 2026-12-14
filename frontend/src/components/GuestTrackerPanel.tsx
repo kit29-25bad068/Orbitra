@@ -10,6 +10,10 @@ import {
 } from '@orbitra/shared';
 import { API_BASE_URL, apiRequest, ApiRequestError, getClientDeviceToken } from '../api/client.js';
 import { useI18n } from '../i18n/I18nProvider.js';
+import {
+  listRecentDistressReceipts,
+  type RecentDistressReceiptSummary
+} from '../offline/recentRequestsStore.js';
 import { AlertBanner } from './AlertBanner.js';
 import { Button } from './Button.js';
 import { StatusBadge } from './StatusBadge.js';
@@ -21,7 +25,12 @@ export interface GuestTrackerPanelProps {
 
 export function GuestTrackerPanel({ isOnline, initialCredentials }: GuestTrackerPanelProps) {
   const { t } = useI18n();
-  const [referenceCode, setReferenceCode] = useState(initialCredentials?.referenceCode ?? '');
+  const [recentReceipts] = useState<RecentDistressReceiptSummary[]>(() =>
+    listRecentDistressReceipts()
+  );
+  const [referenceCode, setReferenceCode] = useState(
+    initialCredentials?.referenceCode || recentReceipts[0]?.referenceCode || ''
+  );
   const [trackingSecret, setTrackingSecret] = useState(initialCredentials?.trackingSecret ?? '');
   const [tracked, setTracked] = useState<DistressTrackRedactedResponse | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -272,6 +281,36 @@ export function GuestTrackerPanel({ isOnline, initialCredentials }: GuestTracker
         </div>
       </form>
 
+      {recentReceipts.length > 0 && !tracked && (
+        <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs">
+          <p className="font-bold text-slate-800">Recent Requests Submitted From This Browser</p>
+          <p className="mt-0.5 text-slate-600">
+            Select a reference code and enter your one-time tracking secret to view live status.
+          </p>
+          <ul className="mt-2 space-y-1.5">
+            {recentReceipts.map((item) => (
+              <li
+                key={item.requestId}
+                className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 bg-white px-3 py-2"
+              >
+                <span>
+                  <strong className="font-mono text-slate-900">{item.referenceCode}</strong> •{' '}
+                  {item.categoryCode} ({item.urgencyLevel}) •{' '}
+                  {item.localityName ? `${item.districtName} / ${item.localityName}` : item.districtName}
+                </span>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => setReferenceCode(item.referenceCode)}
+                >
+                  Use Reference Code
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {tracked ? (
         <div className="mt-4 space-y-4 rounded-lg border border-slate-200 bg-slate-50 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -371,6 +410,36 @@ export function GuestTrackerPanel({ isOnline, initialCredentials }: GuestTracker
             </div>
             <Button type="submit">{t('track.appendAction')}</Button>
           </form>
+
+      {recentReceipts.length > 0 && !tracked && (
+        <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs">
+          <p className="font-bold text-slate-800">Recent Requests Submitted From This Browser</p>
+          <p className="mt-0.5 text-slate-600">
+            Select a reference code and enter your one-time tracking secret to view live status.
+          </p>
+          <ul className="mt-2 space-y-1.5">
+            {recentReceipts.map((item) => (
+              <li
+                key={item.requestId}
+                className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 bg-white px-3 py-2"
+              >
+                <span>
+                  <strong className="font-mono text-slate-900">{item.referenceCode}</strong> •{' '}
+                  {item.categoryCode} ({item.urgencyLevel}) •{' '}
+                  {item.localityName ? `${item.districtName} / ${item.localityName}` : item.districtName}
+                </span>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => setReferenceCode(item.referenceCode)}
+                >
+                  Use Reference Code
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
         </div>
       ) : null}
     </section>

@@ -15,6 +15,7 @@ export interface AuthUserRecord {
   accountStatus: 'ACTIVE' | 'SUSPENDED' | 'DEACTIVATED';
   failedLoginCount: number;
   lockedUntil: Date | null;
+  mustChangePassword?: boolean;
   role: PrimaryRole;
   permissions: string[];
   regionIds: string[];

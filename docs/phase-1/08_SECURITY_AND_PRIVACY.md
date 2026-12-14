@@ -48,3 +48,12 @@
 - **Default State:** `AI_ENABLED=false` across Dev, Test, Staging, and MVP Production.
 - **Zero-PII Rule:** Any future adapter activation (`Gemini`) is strictly prohibited from receiving names, phone numbers, exact GPS coordinates, addresses, or household notes.
 - **Human Oversight:** AI outputs can never auto-publish alerts (`DEC-06`), auto-dispatch teams, or alter deterministic prioritization scores (`FR-PRI-01`). All core emergency workflows operate identically with `AI_ENABLED=false`.
+
+---
+
+## 5. Citizen Profile & Quick Emergency Privacy Addendum (2026-12-14, `DEC-04-ADD`)
+
+- **Voluntary Registration & Data Minimization:** Citizens never need an account for Quick Emergency or guest tracking. Optional profiles store only user name, phone, optional email, `household_member_count` (`1–50`), `residence_type`, and consented PostGIS locations (`HOME`, `WORK`, `OTHER`). Individual family member names, ages, medical files, or Aadhaar numbers are prohibited here; `family_emergency_card` remains strictly device-only (`DEC-08`).
+- **Location Integrity:** Saved locations cannot silently substitute for `LIVE_GPS`. Continuous background GPS tracking is disabled; GPS permission is requested on demand per action.
+- **Voice Input Safeguards:** Browser-only Web Speech API is optional, never uses Gemini/AI (`AI_ENABLED=false`), and never uploads or persists raw audio files.
+- **Retention, Anonymization & Pending DPDP Legal Gate (`DEC-12`):** `POST /api/v1/citizens/me/deletion-request` records user erasure intent transparently while stating statutory disaster-record retention obligations (`RECORDED_PENDING_RETENTION_REVIEW`). `workerEngine.ts` anonymization sweeps additionally scrub `gps_captured_at` and `profile_snapshot_json`. **Owner authorization to implement does NOT waive the mandatory DPDP Act (2023) legal sign-off gate prior to production collection of real citizen data.**

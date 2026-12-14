@@ -7,5 +7,6 @@ export * from './contracts/phase5.js';
 export * from './contracts/phase6.js';
 export * from './contracts/phase7.js';
 export * from './contracts/phase9.js';
+export * from './contracts/citizenProfile.js';
 export * from './i18n/loader.js';
 export * from './i18n/types.js';

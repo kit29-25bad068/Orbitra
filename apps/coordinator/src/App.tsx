@@ -63,7 +63,14 @@ export function App() {
   const route: PageRoute =
     rawRoute === '/' || !COORDINATOR_ROUTES.has(rawRoute) ? '/coordinator' : rawRoute;
 
-  if (!loading && (!session || route === '/coordinator-login')) {
+  const perms = session?.permissions ?? [];
+  const isAuthorized =
+    Boolean(session) &&
+    (perms.includes(PERMISSION_CODES.INCIDENTS_MANAGE_REGION) ||
+      perms.includes(PERMISSION_CODES.ALERTS_AUTHOR) ||
+      perms.includes(PERMISSION_CODES.DISTRESS_READ_REGION));
+
+  if (!loading && (!isAuthorized || route === '/coordinator-login')) {
     return (
       <RoleLoginPage
         expectedRole="COORDINATOR"
@@ -93,13 +100,6 @@ export function App() {
     { route: '/coordinator/analytics', label: 'Regional Analytics' },
     { route: '/coordinator/notifications', label: 'Notifications' }
   ];
-
-  const perms = session?.permissions ?? [];
-  const isAuthorized =
-    Boolean(session) &&
-    (perms.includes(PERMISSION_CODES.INCIDENTS_MANAGE_REGION) ||
-      perms.includes(PERMISSION_CODES.ALERTS_AUTHOR) ||
-      perms.includes(PERMISSION_CODES.DISTRESS_READ_REGION));
 
   return (
     <PortalLayout

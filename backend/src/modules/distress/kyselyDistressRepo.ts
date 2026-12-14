@@ -202,6 +202,10 @@ export function createKyselyDistressRepo(db: Kysely<Phase2Database>): DistressRe
               landmark_text: input.landmarkText,
               location_point: pointExpr as unknown as string | null,
               gps_accuracy_m: input.location?.accuracyMeters ?? null,
+              location_source: input.locationSource ?? (input.location ? 'LIVE_GPS' : 'MANUAL'),
+              gps_captured_at: input.gpsCapturedAt ?? null,
+              input_mode: input.inputMode ?? 'GUIDED_FORM',
+              profile_snapshot_json: input.profileSnapshot ?? null,
               contact_phone: input.contactPhone,
               contact_name: input.contactName,
               notes: input.notes,
@@ -237,7 +241,9 @@ export function createKyselyDistressRepo(db: Kysely<Phase2Database>): DistressRe
           .returning(['id', 'expires_at'])
           .executeTakeFirstOrThrow();
 
-        const historyActor = input.actorUserId ? 'STAFF_USER' : 'CITIZEN_PUBLIC';
+        const isStaffActor = Boolean(input.actorUserId) && input.actorRole !== 'CITIZEN';
+        const historyActor = isStaffActor ? 'STAFF_USER' : 'CITIZEN_PUBLIC';
+        const historyActorUserId = isStaffActor ? input.actorUserId : null;
         await trx
           .insertInto('request_status_history')
           .values({
@@ -246,7 +252,7 @@ export function createKyselyDistressRepo(db: Kysely<Phase2Database>): DistressRe
             from_status: null,
             to_status: 'RECEIVED',
             actor_type: historyActor,
-            actor_user_id: input.actorUserId,
+            actor_user_id: historyActorUserId,
             actor_token_id: null,
             reason_code: input.isSimulated ? 'SIMULATED_INTAKE' : 'INTAKE'
           })
@@ -262,7 +268,7 @@ export function createKyselyDistressRepo(db: Kysely<Phase2Database>): DistressRe
               previous_point: null,
               new_point: pointExpr as unknown as string,
               actor_type: historyActor,
-              actor_user_id: input.actorUserId,
+              actor_user_id: historyActorUserId,
               actor_token_id: null
             })
             .execute();
@@ -273,7 +279,7 @@ export function createKyselyDistressRepo(db: Kysely<Phase2Database>): DistressRe
           aggregateType: 'distress_request',
           aggregateId: inserted.id,
           actorType: historyActor,
-          actorUserId: input.actorUserId,
+          actorUserId: historyActorUserId,
           actorRole: input.actorRole ?? 'CITIZEN',
           regionId: input.regionId,
           actionCode: input.isSimulated ? 'DISTRESS_SIMULATED_CREATED' : 'DISTRESS_REQUEST_SUBMITTED',
@@ -283,7 +289,8 @@ export function createKyselyDistressRepo(db: Kysely<Phase2Database>): DistressRe
             categoryCode: input.categoryCode,
             urgencyLevel: input.urgencyLevel,
             tokenId: tokenRow.id,
-            isSimulated: inserted.is_simulated
+            isSimulated: inserted.is_simulated,
+            ...(input.actorRole === 'CITIZEN' && input.actorUserId ? { citizenUserId: input.actorUserId } : {})
           },
           correlationId: input.correlationId
         });
@@ -292,7 +299,7 @@ export function createKyselyDistressRepo(db: Kysely<Phase2Database>): DistressRe
           aggregateType: 'request_access_token',
           aggregateId: tokenRow.id,
           actorType: historyActor,
-          actorUserId: input.actorUserId,
+          actorUserId: historyActorUserId,
           actorRole: input.actorRole ?? 'CITIZEN',
           regionId: input.regionId,
           actionCode: 'GUEST_TOKEN_ISSUED',
@@ -300,7 +307,8 @@ export function createKyselyDistressRepo(db: Kysely<Phase2Database>): DistressRe
           metadata: {
             distressRequestId: inserted.id,
             tokenId: tokenRow.id,
-            isSimulated: inserted.is_simulated
+            isSimulated: inserted.is_simulated,
+            ...(input.actorRole === 'CITIZEN' && input.actorUserId ? { citizenUserId: input.actorUserId } : {})
           },
           correlationId: input.correlationId
         });

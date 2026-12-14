@@ -49,6 +49,56 @@ export const NotificationReadResponseSchema = z.object({
 });
 export type NotificationReadResponse = z.infer<typeof NotificationReadResponseSchema>;
 
+export const NotificationDistressDetailSchema = z.object({
+  id: z.string().uuid(),
+  referenceCode: z.string().min(1),
+  categoryCode: z.string().min(1),
+  urgencyLevel: z.string().min(1),
+  status: z.string().min(1),
+  affectedCount: z.number().int().min(0),
+  hasMedicalNeed: z.boolean(),
+  hasInfant: z.boolean(),
+  hasElderly: z.boolean(),
+  hasMobilityNeed: z.boolean(),
+  locationSource: z.string().min(1),
+  districtName: z.string().nullable(),
+  localityName: z.string().nullable(),
+  submittedAt: z.string().datetime(),
+  anonymized: z.boolean(),
+  piiAccessGranted: z.boolean(),
+  piiRestrictionReason: z.string().nullable(),
+  contactName: z.string().nullable(),
+  contactPhone: z.string().nullable(),
+  addressText: z.string().nullable(),
+  landmarkText: z.string().nullable(),
+  notes: z.string().nullable(),
+  location: z
+    .object({
+      lat: z.number(),
+      lng: z.number()
+    })
+    .nullable()
+});
+export type NotificationDistressDetail = z.infer<typeof NotificationDistressDetailSchema>;
+
+export const NotificationAlertDetailSchema = z.object({
+  id: z.string().uuid(),
+  hazardCategory: z.string().min(1),
+  severity: z.string().min(1),
+  status: z.string().min(1),
+  officialTitle: z.string().min(1),
+  officialBody: z.string().min(1),
+  issuedAt: z.string().datetime().nullable()
+});
+export type NotificationAlertDetail = z.infer<typeof NotificationAlertDetailSchema>;
+
+export const NotificationDetailResponseSchema = z.object({
+  notification: NotificationItemSchema,
+  distressSummary: NotificationDistressDetailSchema.nullable(),
+  alertSummary: NotificationAlertDetailSchema.nullable()
+});
+export type NotificationDetailResponse = z.infer<typeof NotificationDetailResponseSchema>;
+
 export const RegionalAnalyticsBucketSchema = z.object({
   regionId: z.string().uuid(),
   regionCode: z.string().min(1),

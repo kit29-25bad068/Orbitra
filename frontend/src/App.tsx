@@ -27,6 +27,13 @@ import {
   CitizenSheltersView,
   PortalGatewayPage
 } from './features/citizen/CitizenPortalViews.js';
+import { QuickEmergencyPanel } from './features/citizen/QuickEmergencyPanel.js';
+import {
+  AccountRecoveryPage,
+  CitizenLoginPage,
+  CitizenRegistrationPage
+} from './features/citizen/CitizenAuthAndRecoveryViews.js';
+import { CitizenDashboard } from './features/citizen/CitizenAccountViews.js';
 import {
   CoordinatorAnalyticsView,
   CoordinatorCommandOverview,
@@ -223,12 +230,17 @@ function AppShell() {
       accentBg: 'bg-gradient-to-br from-blue-500 to-indigo-600',
       nav: [
         { route: '/', label: 'Home Overview' },
-        { route: '/report', label: t('nav.tabReportHelp'), accent: 'danger' },
+        { route: '/quick-emergency', label: 'Quick Emergency', accent: 'danger' },
+        { route: '/report', label: t('nav.tabReportHelp') },
         { route: '/track', label: t('nav.tabTrackRequest') },
         { route: '/alerts', label: t('alerts.heading') },
         { route: '/preparedness', label: t('nav.tabPreparedness') },
         { route: '/shelters', label: t('nav.tabShelters') },
-        { route: '/family-card', label: t('nav.tabFamilyCard') }
+        { route: '/family-card', label: t('nav.tabFamilyCard') },
+        {
+          route: session?.role === 'CITIZEN' ? '/account' : '/citizen-login',
+          label: session?.role === 'CITIZEN' ? 'My Account' : 'Citizen Account'
+        }
       ],
       secondaryTitle: 'Portal Gateway',
       secondaryNav: [{ route: '/portals', label: 'Staff Portals' }]
@@ -391,7 +403,7 @@ function AppShell() {
           }
         >
           {/* CITIZEN PORTAL ROUTES */}
-          {route === '/' && (
+          {(route === '/' || route === '/citizen-home') && (
             <CitizenHomePage
               selectedRegionId={selectedRegionId}
               onSelectRegion={setSelectedRegionId}
@@ -401,6 +413,54 @@ function AppShell() {
               healthError={healthError}
               loadingHealth={loadingHealth}
               onCheckReadiness={() => void checkReadiness()}
+            />
+          )}
+          {route === '/quick-emergency' && (
+            <div className="space-y-5">
+              <RegionsPanel
+                selectedRegionId={selectedRegionId}
+                onSelectRegion={setSelectedRegionId}
+                onRegionsLoaded={setRegions}
+              />
+              <QuickEmergencyPanel
+                selectedRegionId={selectedRegionId}
+                isOnline={isOnline}
+                syncEpoch={syncEpoch}
+                session={session}
+                onQueuedCountChange={setQueuedOutboxCount}
+                onUseTrackingCredentials={(creds) => {
+                  setActiveGuestCreds(creds);
+                  navigate('/track');
+                }}
+                onOpenCitizenAuth={() => navigate('/citizen-login')}
+              />
+            </div>
+          )}
+          {route === '/citizen-login' && <CitizenLoginPage onNavigate={navigate} />}
+          {route === '/citizen-register' && <CitizenRegistrationPage onNavigate={navigate} />}
+          {route === '/citizen-recovery' && <AccountRecoveryPage onNavigate={navigate} />}
+          {(route === '/account' ||
+            route === '/account/profile' ||
+            route === '/account/locations' ||
+            route === '/account/history') && (
+            <CitizenDashboard
+              session={session}
+              activeTab={
+                route === '/account/locations'
+                  ? 'locations'
+                  : route === '/account/history'
+                    ? 'history'
+                    : 'profile'
+              }
+              onNavigate={navigate}
+              onTrackReferenceCode={(referenceCode) => {
+                setActiveGuestCreds((prev) =>
+                  prev?.referenceCode === referenceCode
+                    ? prev
+                    : { referenceCode, trackingSecret: '' }
+                );
+                navigate('/track');
+              }}
             />
           )}
           {route === '/portals' && <PortalGatewayPage onNavigate={navigate} />}
@@ -415,6 +475,7 @@ function AppShell() {
                 selectedRegionId={selectedRegionId}
                 isOnline={isOnline}
                 syncEpoch={syncEpoch}
+                session={session}
                 onQueuedCountChange={setQueuedOutboxCount}
                 onUseTrackingCredentials={(creds) => {
                   setActiveGuestCreds(creds);

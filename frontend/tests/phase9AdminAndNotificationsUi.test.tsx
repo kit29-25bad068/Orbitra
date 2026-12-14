@@ -78,6 +78,56 @@ describe('@orbitra/frontend Phase 9 Notifications, Analytics & Administration UI
           )
         );
       }
+      if (url.includes(`/notifications/${NOTIF_ID}/detail`) && (!init?.method || init.method === 'GET')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              notification: {
+                id: NOTIF_ID,
+                eventSeq: 1,
+                regionId: TN_REGION_ID,
+                recipientUserId: ADMIN_USER_ID,
+                distressRequestId: '22222222-2222-4222-8222-222222222201',
+                alertId: null,
+                channel: 'IN_APP',
+                eventType: 'DISTRESS_RECEIVED',
+                isSimulated: false,
+                payload: { summaryText: 'New distress request queued in Chennai' },
+                deliveryStatus: 'DELIVERED',
+                readAt: notifRead ? '2026-11-28T10:05:00.000Z' : null,
+                createdAt: '2026-11-28T10:00:00.000Z'
+              },
+              distressSummary: {
+                id: '22222222-2222-4222-8222-222222222201',
+                referenceCode: 'ORB-TN-DETAIL01',
+                categoryCode: 'INFANT_CARE',
+                urgencyLevel: 'HIGH',
+                status: 'RECEIVED',
+                affectedCount: 3,
+                hasMedicalNeed: false,
+                hasInfant: true,
+                hasElderly: false,
+                hasMobilityNeed: false,
+                locationSource: 'LIVE_GPS',
+                districtName: 'Coimbatore',
+                localityName: 'Peelamedu',
+                submittedAt: '2026-11-28T10:00:00.000Z',
+                anonymized: false,
+                piiAccessGranted: true,
+                piiRestrictionReason: null,
+                contactName: 'Karthik Rajan',
+                contactPhone: '+919840011223',
+                addressText: '12 Avinashi Road',
+                landmarkText: 'Near Hopes College',
+                notes: 'Need baby formula and clean water.',
+                location: { lat: 11.0245, lng: 77.0112 }
+              },
+              alertSummary: null
+            }),
+            { status: 200 }
+          )
+        );
+      }
       if (url.includes(`/notifications/${NOTIF_ID}/read`) && init?.method === 'POST') {
         notifRead = true;
         return Promise.resolve(
@@ -287,6 +337,16 @@ describe('@orbitra/frontend Phase 9 Notifications, Analytics & Administration UI
     expect(screen.getByText(/Tamil Nadu \(TN\)/)).toBeDefined();
     expect(screen.getByText(/AI_ENABLED=false/)).toBeDefined();
     expect(screen.getByText(/\[REDACTED_DB_URI\] error/)).toBeDefined();
+
+    // Open expandable notification detail drawer
+    fireEvent.click(screen.getByRole('button', { name: 'View Details' }));
+    await screen.findByText('ORB-TN-DETAIL01');
+    expect(screen.getByText('Karthik Rajan')).toBeDefined();
+    expect(screen.getByText('+919840011223')).toBeDefined();
+    expect(screen.getByText('12 Avinashi Road')).toBeDefined();
+    expect(screen.getByText(/Need baby formula and clean water/)).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Hide Details' }));
+    await waitFor(() => expect(screen.queryByText('ORB-TN-DETAIL01')).toBeNull());
 
     // Mark notification read
     fireEvent.click(screen.getByRole('button', { name: 'Mark Read' }));

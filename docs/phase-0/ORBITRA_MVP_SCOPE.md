@@ -66,3 +66,11 @@ ORBITRA's MVP delivers a **complete, reliable, secure, end-to-end emergency coor
 
 - **No Partial/Fake Controls:** No attachment upload controls (`DEC-02`), citizen signup walls (`DEC-04`), cross-region transfer buttons (`DEC-05`), SMS toggles (`DEC-11`), or AI toggles (`DEC-13`) presented as active operational features in MVP.
 - **Simulation Labelling:** Every simulated entity displays `[SIMULATED]` and is excluded from real operational workflows and default operational analytics (`DEC-03`).
+
+---
+
+## 4. Authorized Scope Addendum (2026-12-14): Citizen Emergency Profile & Quick Emergency
+
+- **Original Scope Preserved:** Tier 1 mandatory unauthenticated guest distress intake (`DEC-02`, `DEC-04`), two-person alerts (`DEC-06`), 5 roles (`DEC-10`), `AI_ENABLED=false` (`DEC-13`), `SMS_ENABLED=false` (`DEC-11`), and device-only Family Emergency Card (`DEC-08`) remain intact.
+- **Authorized Additive Enhancement (`DEC-04-ADD`):** Optional Citizen account registration (`CITIZEN` role only), administrator-assisted recovery verification (no fake OTP/SMS/email), minimal household profile (`household_member_count`, `residence_type`) + explicit consent records, PostGIS `HOME`/`WORK`/`OTHER` saved locations (strictly distinct from `LIVE_GPS`), ownership-scoped citizen report history, Quick Emergency UI (`/quick-emergency`), and optional browser SpeechRecognition voice-to-text (no AI, no audio file uploads).
+- **Still Deferred:** Raw distress photo/audio uploads (`DEC-02`), automated household exposure alerts (district/locality matching deferred until reliable spatial hazard polygons exist), live SMS (`DEC-11`), and Gemini/AI processing (`DEC-13`). Real citizen production use remains blocked behind `DEC-12` DPDP legal sign-off.

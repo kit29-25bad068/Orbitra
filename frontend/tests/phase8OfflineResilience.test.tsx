@@ -142,7 +142,10 @@ describe('@orbitra/frontend Phase 8 Offline Resilience, Workbox Exclusions & Hyb
         hasMobilityNeed: false,
         addressText: '22 Marina Loop, Chennai',
         contactPhone: '+919840099999',
-        notes: 'Need insulin supply'
+        notes: 'Need insulin supply',
+        locationSource: 'MANUAL',
+        inputMode: 'GUIDED_FORM',
+        includeProfileHouseholdContext: false
       }
     });
 

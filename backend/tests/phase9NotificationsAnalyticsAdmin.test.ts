@@ -288,6 +288,91 @@ describe('@orbitra/backend Phase 9 Notifications, Worker Engine, Analytics & Adm
     expect(markReadRes.status).toBe(200);
     expect(markReadRes.body.readAt).toBeTruthy();
 
+    // 2b. Notification Detail: Coordinator sees caller/address PII, unassigned responder & admin see operational summary with PII withheld
+    const coordDetail = await request(app)
+      .get(`/api/v1/notifications/${firstRealNotif.id}/detail`)
+      .set('Cookie', coord.cookie);
+    expect(coordDetail.status).toBe(200);
+    expect(coordDetail.body.distressSummary).toMatchObject({
+      categoryCode: 'EVACUATION',
+      affectedCount: 3,
+      piiAccessGranted: true,
+      contactName: 'Ramesh RealCitizen',
+      contactPhone: '+919840055555',
+      addressText: '100 Real Citizen St'
+    });
+
+    const respDetail = await request(app)
+      .get(`/api/v1/notifications/${firstRealNotif.id}/detail`)
+      .set('Cookie', responder.cookie);
+    expect(respDetail.status).toBe(200);
+    expect(respDetail.body.distressSummary.categoryCode).toBe('EVACUATION');
+    expect(respDetail.body.distressSummary.piiAccessGranted).toBe(false);
+    expect(respDetail.body.distressSummary.contactName).toBeNull();
+    expect(respDetail.body.distressSummary.contactPhone).toBeNull();
+    expect(respDetail.body.distressSummary.addressText).toBeNull();
+    expect(respDetail.body.distressSummary.piiRestrictionReason).toMatch(/restricted/i);
+
+    const adminDetail = await request(app)
+      .get(`/api/v1/notifications/${firstRealNotif.id}/detail`)
+      .set('Cookie', admin.cookie);
+    expect(adminDetail.status).toBe(200);
+    expect(adminDetail.body.distressSummary.piiAccessGranted).toBe(false);
+    expect(adminDetail.body.distressSummary.contactName).toBeNull();
+
+    // Simulated notification detail isolation (OA-08)
+    const firstSimNotif = coordNotifs.body.items.find((n: { isSimulated: boolean }) => n.isSimulated);
+    expect(firstSimNotif).toBeDefined();
+    const simWithoutOptIn = await request(app)
+      .get(`/api/v1/notifications/${firstSimNotif.id}/detail`)
+      .set('Cookie', coord.cookie);
+    expect(simWithoutOptIn.status).toBe(404);
+    const respSimDetail = await request(app)
+      .get(`/api/v1/notifications/${firstSimNotif.id}/detail?includeSimulated=true`)
+      .set('Cookie', responder.cookie);
+    expect(respSimDetail.status).toBe(403);
+    const coordSimDetail = await request(app)
+      .get(`/api/v1/notifications/${firstSimNotif.id}/detail?includeSimulated=true`)
+      .set('Cookie', coord.cookie);
+    expect(coordSimDetail.status).toBe(200);
+    expect(coordSimDetail.body.distressSummary.addressText).toBe('[SIMULATED] Drill Camp 9');
+
+    // Active assignment grants responder PII access for linked distress request
+    const incId = crypto.randomUUID();
+    const assignId = crypto.randomUUID();
+    await migratorPool.query(
+      `INSERT INTO incidents (id, incident_code, region_id, district_id, is_simulated, title, hazard_category, status, suggested_priority_score, effective_priority_score, priority_band, priority_factors_json, created_by)
+       VALUES ($1::uuid, 'INC-P9-TEST', $2::uuid, $3::uuid, FALSE, 'Evacuation Cluster', 'FLOOD', 'OPEN', 75, 75, 'P2_HIGH', '{}'::jsonb, $4::uuid)`,
+      [incId, tnRegionId, tnDistrictId, coordUserId]
+    );
+    await migratorPool.query(
+      `INSERT INTO incident_requests (incident_id, distress_request_id, region_id, is_simulated, link_status, linked_by)
+       VALUES ($1::uuid, $2::uuid, $3::uuid, FALSE, 'ACTIVE', $4::uuid)`,
+      [incId, firstRealNotif.distressRequestId, tnRegionId, coordUserId]
+    );
+    await migratorPool.query(
+      `INSERT INTO assignments (id, incident_id, region_id, is_simulated, status, instructions, priority_band, assigned_by)
+       VALUES ($1::uuid, $2::uuid, $3::uuid, FALSE, 'ASSIGNED', 'Assist caller at 100 Real Citizen St', 'P2_HIGH', $4::uuid)`,
+      [assignId, incId, tnRegionId, coordUserId]
+    );
+    await migratorPool.query(
+      `INSERT INTO assignment_members (assignment_id, region_id, is_simulated, user_id, is_active)
+       VALUES ($1::uuid, $2::uuid, FALSE, $3::uuid, TRUE)`,
+      [assignId, tnRegionId, responderUserId]
+    );
+    const assignedRespDetail = await request(app)
+      .get(`/api/v1/notifications/${firstRealNotif.id}/detail`)
+      .set('Cookie', responder.cookie);
+    expect(assignedRespDetail.status).toBe(200);
+    expect(assignedRespDetail.body.distressSummary.piiAccessGranted).toBe(true);
+    expect(assignedRespDetail.body.distressSummary.contactName).toBe('Ramesh RealCitizen');
+    expect(assignedRespDetail.body.distressSummary.contactPhone).toBe('+919840055555');
+    expect(assignedRespDetail.body.distressSummary.addressText).toBe('100 Real Citizen St');
+    await migratorPool.query(`DELETE FROM assignment_members WHERE assignment_id = $1::uuid`, [assignId]);
+    await migratorPool.query(`DELETE FROM assignments WHERE id = $1::uuid`, [assignId]);
+    await migratorPool.query(`DELETE FROM incident_requests WHERE incident_id = $1::uuid`, [incId]);
+    await migratorPool.query(`DELETE FROM incidents WHERE id = $1::uuid`, [incId]);
+
     // 3. Analytics Overview: strictly PII-free + simulation:read opt-in gating
     const analyticsReal = await request(app)
       .get('/api/v1/analytics/overview')

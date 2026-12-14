@@ -3,6 +3,15 @@ import type { PrimaryRole } from '@orbitra/shared';
 
 export type PageRoute =
   | '/'
+  | '/citizen-home'
+  | '/quick-emergency'
+  | '/citizen-login'
+  | '/citizen-register'
+  | '/citizen-recovery'
+  | '/account'
+  | '/account/profile'
+  | '/account/locations'
+  | '/account/history'
   | '/portals'
   | '/report'
   | '/track'
@@ -43,6 +52,15 @@ export type PageRoute =
 
 const VALID_ROUTES = new Set<PageRoute>([
   '/',
+  '/citizen-home',
+  '/quick-emergency',
+  '/citizen-login',
+  '/citizen-register',
+  '/citizen-recovery',
+  '/account',
+  '/account/profile',
+  '/account/locations',
+  '/account/history',
   '/portals',
   '/report',
   '/track',
@@ -130,6 +148,8 @@ export function getDefaultRouteForRole(role: PrimaryRole): PageRoute {
       return '/responder';
     case 'ADMINISTRATOR':
       return '/admin';
+    case 'CITIZEN':
+      return '/account';
     default:
       return '/';
   }
@@ -145,6 +165,8 @@ export function getLoginRouteForPortal(portal: PortalKind): PageRoute {
       return '/responder-login';
     case 'ADMINISTRATOR':
       return '/admin-login';
+    case 'CITIZEN':
+      return '/citizen-login';
     default:
       return '/';
   }

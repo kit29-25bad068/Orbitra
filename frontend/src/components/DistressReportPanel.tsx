@@ -9,7 +9,10 @@ import {
   type DistressRequestCategory,
   type DistressUrgencyLevel,
   type DistrictSummary,
-  type PublicDistressCreateRequest
+  type LocalitySummary,
+  type PublicDistressCreateRequest,
+  type CitizenProfileResponse,
+  type SessionInfoResponse
 } from '@orbitra/shared';
 import { apiRequest, ApiRequestError, getClientDeviceToken } from '../api/client.js';
 import { IconCheckCircle, IconCompass, IconMapPin } from '../design-system/Icons.js';
@@ -21,6 +24,11 @@ import {
   removeQueuedDistressDraft,
   type QueuedDistressDraft
 } from '../offline/orbitraOfflineDb.js';
+import {
+  listRecentDistressReceipts,
+  saveRecentDistressReceipt,
+  type RecentDistressReceiptSummary
+} from '../offline/recentRequestsStore.js';
 import { AlertBanner } from './AlertBanner.js';
 import { Button } from './Button.js';
 import { StatusBadge } from './StatusBadge.js';
@@ -29,6 +37,7 @@ export interface DistressReportPanelProps {
   selectedRegionId: string;
   isOnline: boolean;
   syncEpoch?: number;
+  session?: SessionInfoResponse | null;
   onQueuedCountChange?: (count: number) => void;
   onUseTrackingCredentials?: (creds: { referenceCode: string; trackingSecret: string }) => void;
 }
@@ -45,6 +54,7 @@ export function DistressReportPanel({
   selectedRegionId,
   isOnline,
   syncEpoch = 0,
+  session = null,
   onQueuedCountChange,
   onUseTrackingCredentials
 }: DistressReportPanelProps) {
@@ -52,6 +62,12 @@ export function DistressReportPanel({
   const [step, setStep] = useState<1 | 2 | 3 | 4 | 5>(1);
   const [districts, setDistricts] = useState<DistrictSummary[]>([]);
   const [districtId, setDistrictId] = useState('');
+  const [localities, setLocalities] = useState<LocalitySummary[]>([]);
+  const [localityId, setLocalityId] = useState('');
+  const [recentReceipts, setRecentReceipts] = useState<RecentDistressReceiptSummary[]>(() =>
+    listRecentDistressReceipts()
+  );
+  const [copiedReceipt, setCopiedReceipt] = useState(false);
 
   // Deliberately no preselected dangerous defaults (Section 4):
   const [categoryCode, setCategoryCode] = useState<DistressRequestCategory | ''>('');
@@ -75,6 +91,7 @@ export function DistressReportPanel({
 
   const [contactPhone, setContactPhone] = useState('');
   const [contactName, setContactName] = useState('');
+  const [editContactOverride, setEditContactOverride] = useState(false);
   const [notes, setNotes] = useState('');
 
   const [queuedDrafts, setQueuedDrafts] = useState<QueuedDistressDraft[]>([]);
@@ -95,6 +112,24 @@ export function DistressReportPanel({
   useEffect(() => {
     void refreshOutbox();
   }, [refreshOutbox]);
+
+  // Automatically populate contact details when signed in as a Citizen
+  useEffect(() => {
+    if (session?.role !== 'CITIZEN') return;
+    setContactName((prev) => prev || session.fullName || '');
+    if (!isOnline) return;
+    let cancelled = false;
+    void apiRequest<CitizenProfileResponse>('/citizens/me/profile')
+      .then((prof) => {
+        if (cancelled) return;
+        setContactName((prev) => prev || prof.fullName || '');
+        setContactPhone((prev) => prev || prof.phone || '');
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [session, isOnline]);
 
   useEffect(() => {
     if (!selectedRegionId) {
@@ -121,6 +156,31 @@ export function DistressReportPanel({
     };
   }, [selectedRegionId]);
 
+  useEffect(() => {
+    if (!selectedRegionId || !districtId) {
+      setLocalities([]);
+      setLocalityId('');
+      return;
+    }
+    let cancelled = false;
+    setLocalityId('');
+    void (async () => {
+      try {
+        const res = await apiRequest<{ items: LocalitySummary[] }>(
+          `/regions/${selectedRegionId}/districts/${districtId}/localities`
+        );
+        if (!cancelled && Array.isArray(res?.items)) {
+          setLocalities(res.items);
+        }
+      } catch {
+        if (!cancelled) setLocalities([]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedRegionId, districtId]);
+
   const sendDraft = useCallback(
     async (draft: QueuedDistressDraft) => {
       const data = await apiRequest<unknown>('/distress-requests', {
@@ -133,11 +193,30 @@ export function DistressReportPanel({
         body: draft.payload
       });
 
+      const resolvedDistrictName =
+        districts.find((d) => d.id === draft.payload.districtId)?.nameEn ?? 'Tamil Nadu District';
+      const resolvedLocalityName =
+        (draft.payload.localityId
+          ? localities.find((l) => l.id === draft.payload.localityId)?.nameEn
+          : null) ?? null;
+
       const unsealed = DistressCreateReplayUnsealedResponseSchema.safeParse(data);
       if (unsealed.success) {
         setUnsealedNote(
           `Request ${unsealed.data.referenceCode} is already confirmed (${unsealed.data.status}); one-time tracking secret is not replayed without the original seal key.`
         );
+        saveRecentDistressReceipt({
+          requestId: unsealed.data.requestId,
+          referenceCode: unsealed.data.referenceCode,
+          status: unsealed.data.status,
+          categoryCode: draft.payload.categoryCode,
+          urgencyLevel: draft.payload.urgencyLevel,
+          districtName: resolvedDistrictName,
+          localityName: resolvedLocalityName,
+          affectedCount: draft.payload.affectedCount,
+          serverReceivedAt: new Date().toISOString()
+        });
+        setRecentReceipts(listRecentDistressReceipts());
         await removeQueuedDistressDraft(draft.clientSubmissionId);
         await refreshOutbox();
         return;
@@ -145,12 +224,25 @@ export function DistressReportPanel({
 
       const parsed = DistressCreateResponseSchema.parse(data);
       setReceipt(parsed);
+      setCopiedReceipt(false);
       setUnsealedNote(null);
       setExpiredDraftForRetry(null);
+      saveRecentDistressReceipt({
+        requestId: parsed.requestId,
+        referenceCode: parsed.referenceCode,
+        status: parsed.status,
+        categoryCode: draft.payload.categoryCode,
+        urgencyLevel: draft.payload.urgencyLevel,
+        districtName: resolvedDistrictName,
+        localityName: resolvedLocalityName,
+        affectedCount: draft.payload.affectedCount,
+        serverReceivedAt: parsed.serverReceivedAt
+      });
+      setRecentReceipts(listRecentDistressReceipts());
       await removeQueuedDistressDraft(draft.clientSubmissionId);
       await refreshOutbox();
     },
-    [refreshOutbox]
+    [refreshOutbox, districts, localities]
   );
 
   const flushOutbox = useCallback(async () => {
@@ -296,6 +388,7 @@ export function DistressReportPanel({
       clientSubmissionId: submissionId,
       regionId: selectedRegionId,
       districtId,
+      localityId: localityId || null,
       isSimulated: false as const,
       categoryCode,
       affectedCount: Number(affectedCountInput),
@@ -330,6 +423,8 @@ export function DistressReportPanel({
 
   const selectedDistrictName =
     districts.find((d) => d.id === districtId)?.nameEn ?? 'Not selected';
+  const selectedLocalityName =
+    localities.find((l) => l.id === localityId)?.nameEn ?? null;
 
   return (
     <section
@@ -441,8 +536,22 @@ export function DistressReportPanel({
               </dd>
             </div>
           </dl>
-          {onUseTrackingCredentials ? (
-            <div className="mt-4">
+          <div className="mt-4 flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => {
+                if (typeof navigator !== 'undefined' && navigator.clipboard) {
+                  void navigator.clipboard.writeText(
+                    `Reference Code: ${receipt.referenceCode}\nTracking Secret: ${receipt.trackingSecret}`
+                  );
+                  setCopiedReceipt(true);
+                }
+              }}
+            >
+              {copiedReceipt ? 'Copied Credentials' : 'Copy Reference & Secret'}
+            </Button>
+            {onUseTrackingCredentials ? (
               <Button
                 variant="secondary"
                 onClick={() =>
@@ -454,8 +563,8 @@ export function DistressReportPanel({
               >
                 {t('track.lookupAction')}
               </Button>
-            </div>
-          ) : null}
+            ) : null}
+          </div>
         </div>
       ) : null}
 
@@ -500,7 +609,29 @@ export function DistressReportPanel({
                 </select>
               </label>
 
-              <div className="flex flex-col justify-end">
+              <label className="text-xs font-semibold text-slate-700">
+                Village / Town / Locality
+                <select
+                  aria-label="Village / Town / Locality"
+                  value={localityId}
+                  onChange={(e) => setLocalityId(e.target.value)}
+                  disabled={!districtId || localities.length === 0}
+                  className="mt-1 block min-h-[44px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 disabled:bg-slate-100"
+                >
+                  <option value="">
+                    {localities.length > 0
+                      ? 'Select Village / Town / Locality (optional)'
+                      : 'Specify village or area below'}
+                  </option>
+                  {localities.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.nameEn}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <div className="flex flex-col justify-end sm:col-span-2">
                 <Button type="button" variant="secondary" onClick={handleCaptureGps}>
                   <IconCompass className="mr-1.5 h-4 w-4" />
                   Capture Device GPS (Optional)
@@ -694,25 +825,44 @@ export function DistressReportPanel({
         {step === 4 && (
           <div className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-2">
-              <label className="text-xs font-semibold text-slate-700">
-                Contact Name (optional)
-                <input
-                  type="text"
-                  value={contactName}
-                  onChange={(e) => setContactName(e.target.value)}
-                  className="mt-1 block min-h-[44px] w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
-                />
-              </label>
+              {session?.role === 'CITIZEN' && !editContactOverride ? (
+                <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-200 bg-indigo-50/70 px-3.5 py-3 text-xs text-slate-800">
+                  <span>
+                    <strong>Using Citizen Profile Contact:</strong>{' '}
+                    {contactName || session.fullName}
+                    {contactPhone ? ` • ${contactPhone}` : ''}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setEditContactOverride(true)}
+                    className="font-semibold text-[#6257D9] underline"
+                  >
+                    Reporting for someone else? Edit contact
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <label className="text-xs font-semibold text-slate-700">
+                    Contact Name (optional)
+                    <input
+                      type="text"
+                      value={contactName}
+                      onChange={(e) => setContactName(e.target.value)}
+                      className="mt-1 block min-h-[44px] w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                    />
+                  </label>
 
-              <label className="text-xs font-semibold text-slate-700">
-                Contact Phone (optional)
-                <input
-                  type="tel"
-                  value={contactPhone}
-                  onChange={(e) => setContactPhone(e.target.value)}
-                  className="mt-1 block min-h-[44px] w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
-                />
-              </label>
+                  <label className="text-xs font-semibold text-slate-700">
+                    Contact Phone (optional)
+                    <input
+                      type="tel"
+                      value={contactPhone}
+                      onChange={(e) => setContactPhone(e.target.value)}
+                      className="mt-1 block min-h-[44px] w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                    />
+                  </label>
+                </>
+              )}
 
               <label className="text-xs font-semibold text-slate-700 sm:col-span-2">
                 Additional Situation Notes (optional)
@@ -746,8 +896,12 @@ export function DistressReportPanel({
               </h3>
               <dl className="mt-3 grid gap-2 sm:grid-cols-2 text-xs">
                 <div>
-                  <dt className="text-slate-500">District</dt>
-                  <dd className="font-semibold text-slate-900">{selectedDistrictName}</dd>
+                  <dt className="text-slate-500">District &amp; Village / Locality</dt>
+                  <dd className="font-semibold text-slate-900">
+                    {selectedLocalityName
+                      ? `${selectedDistrictName} • ${selectedLocalityName}`
+                      : selectedDistrictName}
+                  </dd>
                 </div>
                 <div>
                   <dt className="text-slate-500">Address / Landmark</dt>
@@ -801,6 +955,53 @@ export function DistressReportPanel({
           </div>
         )}
       </form>
+
+      {recentReceipts.filter((item) => item.referenceCode !== receipt?.referenceCode).length > 0 && (
+        <div className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-4">
+          <h3 className="text-sm font-bold text-slate-900">
+            Submitted Emergency Requests (This Browser)
+          </h3>
+          <p className="mt-0.5 text-xs text-slate-600">
+            Reference codes are saved locally so your submitted requests stay visible when you return.
+          </p>
+          <ul className="mt-3 space-y-2 text-xs">
+            {recentReceipts
+              .filter((item) => item.referenceCode !== receipt?.referenceCode)
+              .map((item) => (
+              <li
+                key={item.requestId}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white p-3"
+              >
+                <div>
+                  <span className="font-mono font-bold text-slate-900">{item.referenceCode}</span>
+                  <span className="ml-2 font-semibold text-slate-700">
+                    {item.categoryCode} ({item.urgencyLevel})
+                  </span>
+                  <p className="mt-0.5 text-slate-600">
+                    {item.localityName ? `${item.districtName} • ${item.localityName}` : item.districtName}{' '}
+                    • {item.affectedCount} affected • Status: {item.status}
+                  </p>
+                </div>
+                {onUseTrackingCredentials ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() =>
+                      onUseTrackingCredentials({
+                        referenceCode: item.referenceCode,
+                        trackingSecret:
+                          receipt?.referenceCode === item.referenceCode ? receipt.trackingSecret : ''
+                      })
+                    }
+                  >
+                    Track Request →
+                  </Button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
     </section>
   );
 }

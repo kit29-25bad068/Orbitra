@@ -6,6 +6,10 @@ import type {
   AlertStatus,
   AlertTranslationProvenance,
   AlertTranslationTier,
+  CitizenLocationType,
+  CitizenResidenceType,
+  DistressInputMode,
+  DistressLocationSource,
   PreparednessHazardType,
   PrimaryRole,
   ShelterOperationalStatus,
@@ -201,8 +205,67 @@ export interface UsersTable {
   account_status: ColumnType<UserAccountStatus, UserAccountStatus | undefined, UserAccountStatus>;
   failed_login_count: ColumnType<number, number | undefined, number>;
   locked_until: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  must_change_password: ColumnType<boolean, boolean | undefined, boolean>;
   created_at: Timestamp;
   updated_at: Timestamp;
+}
+
+export interface CitizenProfilesTable {
+  user_id: string;
+  household_member_count: number | null;
+  residence_type: CitizenResidenceType | null;
+  consent_given: ColumnType<boolean, boolean | undefined, boolean>;
+  consent_version: string | null;
+  consent_recorded_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  deletion_requested_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  deletion_request_reason: string | null;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface CitizenSavedLocationsTable {
+  id: Generated<string>;
+  user_id: string;
+  location_type: CitizenLocationType;
+  label: string;
+  region_id: string | null;
+  district_id: string | null;
+  locality_id: string | null;
+  address_text: string;
+  landmark_text: string | null;
+  location_point: string;
+  is_primary_home: ColumnType<boolean, boolean | undefined, boolean>;
+  is_primary_work: ColumnType<boolean, boolean | undefined, boolean>;
+  last_verified_at: Timestamp;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface CitizenConsentRecordsTable {
+  id: Generated<string>;
+  user_id: string;
+  consent_type: string;
+  granted: boolean;
+  consent_version: string;
+  notes: string | null;
+  recorded_at: Timestamp;
+}
+
+export interface CitizenRecoveryEventsTable {
+  id: Generated<string>;
+  user_id: string;
+  requested_identifier_hint: string | null;
+  status: ColumnType<
+    'PENDING_ADMIN_REVIEW' | 'TOKEN_ISSUED' | 'COMPLETED' | 'REJECTED',
+    'PENDING_ADMIN_REVIEW' | 'TOKEN_ISSUED' | 'COMPLETED' | 'REJECTED' | undefined,
+    'PENDING_ADMIN_REVIEW' | 'TOKEN_ISSUED' | 'COMPLETED' | 'REJECTED'
+  >;
+  verified_by_admin_id: string | null;
+  verification_method: string | null;
+  verification_notes: string | null;
+  expires_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  created_at: Timestamp;
+  resolved_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
 }
 
 export interface RolesTable {
@@ -494,6 +557,10 @@ export interface DistressRequestsTable {
   landmark_text: string | null;
   location_point: string | null;
   gps_accuracy_m: number | null;
+  location_source: ColumnType<DistressLocationSource, DistressLocationSource | undefined, DistressLocationSource>;
+  gps_captured_at: ColumnType<Date | null, Date | string | null | undefined, Date | string | null>;
+  input_mode: ColumnType<DistressInputMode, DistressInputMode | undefined, DistressInputMode>;
+  profile_snapshot_json: Record<string, unknown> | null;
   contact_phone: string | null;
   contact_name: string | null;
   notes: string | null;
@@ -854,6 +921,10 @@ export interface Phase2Database {
   sessions: SessionsTable;
   staff_profiles: StaffProfilesTable;
   volunteer_profiles: VolunteerProfilesTable;
+  citizen_profiles: CitizenProfilesTable;
+  citizen_saved_locations: CitizenSavedLocationsTable;
+  citizen_consent_records: CitizenConsentRecordsTable;
+  citizen_recovery_events: CitizenRecoveryEventsTable;
   user_region_assignments: UserRegionAssignmentsTable;
   system_configurations: SystemConfigurationsTable;
   language_resources: LanguageResourcesTable;

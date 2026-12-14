@@ -54,6 +54,10 @@ export interface DistressRouterDeps {
   idempotencyTtlHours: number;
   auditRepo?: AuditOutboxRepository;
   rateLimiter?: AdaptiveDualKeyRateLimiter;
+  resolveCitizenProfileSnapshot?: (input: {
+    userId: string;
+    savedLocationId?: string | null | undefined;
+  }) => Promise<Record<string, unknown> | null>;
   onDistressEvent?: (ev: DistressEventBroadcastInput) => void;
 }
 
@@ -173,6 +177,14 @@ export function createPublicDistressRouter(deps: DistressRouterDeps): Router {
           hasMobilityNeed: data.hasMobilityNeed
         });
 
+        const profileSnapshot =
+          optionalPrincipal && data.includeProfileHouseholdContext && deps.resolveCitizenProfileSnapshot
+            ? await deps.resolveCitizenProfileSnapshot({
+                userId: optionalPrincipal.userId,
+                savedLocationId: data.savedLocationId
+              })
+            : null;
+
         const persisted = await deps.distressRepo.createDistressRequest({
           clientSubmissionId: data.clientSubmissionId,
           submittedByUserId: optionalPrincipal?.userId ?? null,
@@ -191,6 +203,10 @@ export function createPublicDistressRouter(deps: DistressRouterDeps): Router {
           addressText: data.addressText ?? null,
           landmarkText: data.landmarkText ?? null,
           location: data.location ?? null,
+          locationSource: data.locationSource,
+          gpsCapturedAt: data.gpsCapturedAt ? new Date(data.gpsCapturedAt) : null,
+          inputMode: data.inputMode,
+          profileSnapshot,
           contactPhone: data.contactPhone ?? null,
           contactName: data.contactName ?? null,
           notes: data.notes ?? null,

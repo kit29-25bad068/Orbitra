@@ -142,3 +142,11 @@ All backend code lives inside strict domain modules under `backend/src/modules/<
 - **Backup Policy:** Daily automated encrypted `pg_dump` / physical base backups + continuous WAL archiving stored in a separate geographic cloud region from the primary database host.
 - **Recovery Planning Targets (`DEC-01` / `Correction J` — to be verified in Phase 10):** `RPO <= 15 minutes`, `RTO <= 4 hours`, verified via documented restore drills into a clean PostGIS instance.
 - **Scaling Path:** Application servers are stateless (sessions in PostgreSQL/shared store; SSE reconnect via `Last-Event-ID`). Connection pooling via PgBouncer protects PostgreSQL under surge. Background worker concurrency is capped so distress intake connections remain prioritized.
+
+---
+
+## 6. Architecture Addendum (2026-12-14): `citizens` Modular-Monolith Slice (`DEC-04-ADD`)
+
+- **Modular Monolith Preserved:** Added internal `backend/src/modules/citizens/` module (`citizensRouter`, `kyselyCitizensRepo`) wired through existing `createApp` / `Phase3`+`Phase6`+`Phase9` dependency injection, avoiding microservices or parallel distress pipelines.
+- **PWA Workbox Safety:** Added `/api/v1/citizens/*` to Workbox `NetworkOnly` exclusion rules in `packages/shared-config/src/viteBase.ts` so authenticated Citizen profile/location responses are never served from cache.
+- **Reused Core Pipelines:** Quick Emergency reuses `/api/v1/distress-requests`, IndexedDB `distress_outbox`, AES-256-GCM sealed replay, `/api/v1/auth/login|session|logout|password/reset`, and transactional `audit_outbox`.

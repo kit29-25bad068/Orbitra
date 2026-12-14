@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import {
+  AdminCitizenRecoveryIssueRequestSchema,
+  AdminCitizenRecoveryIssueResponseSchema,
   AdminUserCreateRequestSchema,
   AdminUserCreateResponseSchema,
   AdminUserPatchRequestSchema,
@@ -21,9 +23,12 @@ import {
 } from '../modules/audit/index.js';
 import {
   authorize,
+  generateOpaqueToken256,
+  sha256Hex,
   type AdminUsersRepository,
   type SessionRepository
 } from '../modules/auth/index.js';
+import type { CitizenRepository } from '../modules/citizens/index.js';
 import type { RegionAssignmentsRepository } from '../modules/regions/index.js';
 
 const UuidSchema = z.string().uuid();
@@ -32,6 +37,7 @@ export interface Phase9RoutesDeps {
   governanceRepo: AdminGovernanceRepository;
   adminUsersRepo: AdminUsersRepository;
   regionAssignmentsRepo: RegionAssignmentsRepository;
+  citizensRepo?: CitizenRepository;
   idempotencyRepo: IdempotencyRepository;
   idempotencyTtlHours: number;
   sessionRepo: SessionRepository;
@@ -380,6 +386,74 @@ export function createAdminRouter(deps: Phase9RoutesDeps): Router {
         correlationId
       });
       res.status(200).json(updated);
+    }
+  );
+
+  // 11. Admin-Assisted Citizen Account Recovery (GET requests + POST issue single-use recovery token)
+  router.get(
+    '/citizens/recovery-requests',
+    authorize(guardDeps, {
+      allowedRoles: ['ADMINISTRATOR'],
+      requiredPermissions: [PERMISSION_CODES.ADMIN_USERS_MANAGE],
+      allowGlobalAdmin: true
+    }),
+    async (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      if (!deps.citizensRepo) {
+        res.status(200).json({ items: [] });
+        return;
+      }
+      const items = await deps.citizensRepo.listAdminCitizenRecoveryRequests();
+      res.status(200).json({ items });
+    }
+  );
+
+  router.post(
+    '/citizens/:userId/recovery-token',
+    authorize(guardDeps, {
+      allowedRoles: ['ADMINISTRATOR'],
+      requiredPermissions: [PERMISSION_CODES.ADMIN_USERS_MANAGE],
+      allowGlobalAdmin: true
+    }),
+    async (req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      if (!deps.citizensRepo) {
+        throw AppError.notFound('Citizen recovery service unavailable.');
+      }
+      const parsedId = UuidSchema.safeParse(req.params['userId']);
+      if (!parsedId.success) throw AppError.badRequest('userId must be a valid UUID.');
+
+      const data = AdminCitizenRecoveryIssueRequestSchema.parse(req.body);
+      const principal = req.authPrincipal!;
+      const correlationId = (req as RequestWithCorrelation).correlationId!;
+
+      const rawToken = generateOpaqueToken256();
+      const tokenHash = sha256Hex(rawToken);
+      const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
+
+      const issued = await deps.citizensRepo.issueAdminCitizenRecoveryToken({
+        targetUserId: parsedId.data,
+        adminUserId: principal.userId,
+        adminRole: principal.role,
+        verificationMethod: data.verificationMethod,
+        verificationNotes: data.verificationNotes,
+        requirePasswordChangeOnNextLogin: data.requirePasswordChangeOnNextLogin,
+        tokenHash,
+        expiresAt,
+        correlationId
+      });
+      if (!issued) {
+        throw AppError.notFound('Citizen account not found.');
+      }
+
+      res.status(201).json(
+        AdminCitizenRecoveryIssueResponseSchema.parse({
+          userId: issued.userId,
+          recoveryToken: rawToken,
+          expiresAt: issued.expiresAt,
+          mustChangePassword: issued.mustChangePassword
+        })
+      );
     }
   );
 

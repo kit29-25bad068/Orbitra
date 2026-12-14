@@ -4,7 +4,11 @@ import {
   PRIMARY_ROLES,
   SUPPORTED_LOCALES
 } from '@orbitra/shared';
-import { DEV_PLACEHOLDER_TN_SEED, validateGeoSeedLicense } from '../modules/regions/index.js';
+import {
+  DEV_PLACEHOLDER_TN_SEED,
+  TAMIL_NADU_ALL_DISTRICTS_SEED,
+  validateGeoSeedLicense
+} from '../modules/regions/index.js';
 import type { SqlExecutorClient } from './migrate.js';
 
 const ROLE_DESCRIPTIONS: Record<(typeof PRIMARY_ROLES)[number], string> = {
@@ -94,10 +98,11 @@ export async function seedRbacAndPlatformConfig(client: SqlExecutorClient): Prom
 export async function seedTamilNaduDemoGeography(client: SqlExecutorClient): Promise<{
   regionCode: string;
   districtCode: string;
+  districtCount: number;
   localityCount: number;
   boundaryLicenseVerified: boolean;
 }> {
-  const { region, district, localities, demoBoundary } = DEV_PLACEHOLDER_TN_SEED;
+  const { region, district, demoBoundary } = DEV_PLACEHOLDER_TN_SEED;
   const licenseCheck = validateGeoSeedLicense(demoBoundary.licenseType);
 
   await client.query('BEGIN');
@@ -109,26 +114,37 @@ export async function seedTamilNaduDemoGeography(client: SqlExecutorClient): Pro
       [region.id, region.code, region.nameEn, JSON.stringify(region.nameTranslations)]
     );
 
-    await client.query(
-      `INSERT INTO districts (id, region_id, code, name_en, name_translations, is_active)
-       VALUES ($1, $2, $3, $4, $5::jsonb, TRUE)
-       ON CONFLICT (code) DO UPDATE SET name_en = EXCLUDED.name_en, name_translations = EXCLUDED.name_translations`,
-      [
-        district.id,
-        region.id,
-        district.code,
-        district.nameEn,
-        JSON.stringify(district.nameTranslations)
-      ]
-    );
-
-    for (const loc of localities) {
+    let totalLocalities = 0;
+    for (const d of TAMIL_NADU_ALL_DISTRICTS_SEED) {
       await client.query(
-        `INSERT INTO localities (id, region_id, district_id, code, name_en, name_translations, is_active)
-         VALUES ($1, $2, $3, $4, $5, $6::jsonb, TRUE)
+        `INSERT INTO districts (id, region_id, code, name_en, name_translations, is_active)
+         VALUES ($1, $2, $3, $4, $5::jsonb, TRUE)
          ON CONFLICT (code) DO UPDATE SET name_en = EXCLUDED.name_en, name_translations = EXCLUDED.name_translations`,
-        [loc.id, region.id, district.id, loc.code, loc.nameEn, JSON.stringify(loc.nameTranslations)]
+        [
+          d.id,
+          region.id,
+          d.code,
+          d.nameEn,
+          JSON.stringify({ en: d.nameEn, ta: d.nameTa })
+        ]
       );
+
+      for (const loc of d.localities) {
+        await client.query(
+          `INSERT INTO localities (id, region_id, district_id, code, name_en, name_translations, is_active)
+           VALUES ($1, $2, $3, $4, $5, $6::jsonb, TRUE)
+           ON CONFLICT (code) DO UPDATE SET name_en = EXCLUDED.name_en, name_translations = EXCLUDED.name_translations`,
+          [
+            loc.id,
+            region.id,
+            d.id,
+            loc.code,
+            loc.nameEn,
+            JSON.stringify({ en: loc.nameEn, ...(loc.nameTa ? { ta: loc.nameTa } : {}) })
+          ]
+        );
+        totalLocalities += 1;
+      }
     }
 
     await client.query(
@@ -143,7 +159,8 @@ export async function seedTamilNaduDemoGeography(client: SqlExecutorClient): Pro
     return {
       regionCode: region.code,
       districtCode: district.code,
-      localityCount: localities.length,
+      districtCount: TAMIL_NADU_ALL_DISTRICTS_SEED.length,
+      localityCount: totalLocalities,
       boundaryLicenseVerified: licenseCheck.isProductionApproved
     };
   } catch (err) {

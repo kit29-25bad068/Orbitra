@@ -139,3 +139,16 @@
 All external dependencies remain **disabled or mock-only in MVP until verified**:
 - **Resilience:** `5,000 ms` timeout, max `2` jittered retries on idempotent reads (`0` retries on mutations), circuit breaker opening for `60s` after `5` consecutive failures, strict Zod validation + XXE-disabled XML parsing quarantining malformed payloads.
 - **Unverified / Deferred Status:** `AlertSourceAdapter` external feeds (`auto_publish_allowed = false` per `DEC-06`), `TranslationAdapter` (`Bhashini` flagged `is_reviewed = false`, never auto-published per `OA-06`), `AudioGuidanceContract` (bounded prerecorded reviewed clips only per `DEC-07`), `IntelligenceAdapter` (`AI_ENABLED=false`, zero PII per `DEC-13`), and `NotificationChannelAdapter` (`SMS_ENABLED=false` until TRAI DLT verified per `DEC-11`).
+
+---
+
+## 4. API Addendum (2026-12-14): Citizen Emergency Profile & Quick Emergency Endpoints (`DEC-04-ADD`)
+
+- **New Authenticated & Public Citizen Endpoints (`/api/v1/citizens/*`):**
+  - `POST /api/v1/citizens/register` (optional voluntary `CITIZEN` signup; rate-limited; `no-store`; never registers staff/volunteer roles)
+  - `POST /api/v1/citizens/recovery-request` (anti-enumeration `202`, queues Admin-assisted verification; zero fake SMS/email OTP)
+  - `GET/PATCH /api/v1/citizens/me/profile`, `POST /api/v1/citizens/me/consent`, `POST /api/v1/citizens/me/deletion-request`, `POST /api/v1/citizens/me/password`
+  - `GET/POST /api/v1/citizens/me/locations`, `PATCH/DELETE /api/v1/citizens/me/locations/:locationId`
+  - `GET /api/v1/citizens/me/distress-requests` (strict ownership-scoped report history; zero internal operational notes)
+- **Admin Recovery Operations (`/api/v1/admin/citizens/*`):** `GET /admin/citizens/recovery-requests`, `POST /admin/citizens/:userId/recovery-token`.
+- **Reused Distress Contract Extensions (`POST /api/v1/distress-requests`):** Additive defaulted fields `locationSource` (`LIVE_GPS | SAVED_HOME | SAVED_WORKPLACE | MANUAL`), `gpsCapturedAt`, `inputMode` (`GUIDED_FORM | QUICK_TEXT | VOICE_TRANSCRIPT`), `savedLocationId`, `includeProfileHouseholdContext`; guest submission and `/track` remain 100% intact.

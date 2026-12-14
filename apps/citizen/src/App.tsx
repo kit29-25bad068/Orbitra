@@ -5,9 +5,13 @@ import {
   useHybridSyncScheduler
 } from '@orbitra/api-client/syncEngine';
 import { useAuth } from '@orbitra/authentication';
-import { getPortalUrl } from '@orbitra/shared-config/portalUrls';
 import {
+  AccountRecoveryPage,
+  CitizenDashboard,
+  CitizenEntryGatewayPage,
   CitizenHomePage,
+  CitizenLoginPage,
+  CitizenRegistrationPage,
   CitizenSheltersView,
   DistressReportPanel,
   FamilyCardPanel,
@@ -15,7 +19,7 @@ import {
   PortalLayout,
   PreparednessPanel,
   PublicAlertsPanel,
-  RegionsPanel,
+  QuickEmergencyPanel,
   useHashRoute,
   useI18n,
   type NavItem,
@@ -24,6 +28,15 @@ import {
 
 const CITIZEN_ROUTES: ReadonlySet<PageRoute> = new Set([
   '/',
+  '/citizen-home',
+  '/quick-emergency',
+  '/citizen-login',
+  '/citizen-register',
+  '/citizen-recovery',
+  '/account',
+  '/account/profile',
+  '/account/locations',
+  '/account/history',
   '/report',
   '/track',
   '/alerts',
@@ -110,17 +123,62 @@ export function App() {
     void checkReadiness();
   }, [checkReadiness]);
 
+  useEffect(() => {
+    if (regions.length > 0) return;
+    let cancelled = false;
+    const apiBase = import.meta.env.VITE_API_BASE_URL ?? '/api/v1';
+    void fetch(`${apiBase}/regions`)
+      .then((res) => (res.ok ? (res.json() as Promise<{ items?: RegionSummary[] }>) : null))
+      .then((data) => {
+        if (cancelled || !data?.items || data.items.length === 0) return;
+        setRegions(data.items);
+        setSelectedRegionId((prev) => prev || data.items![0]!.id);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [regions.length]);
+
+  const isCitizenAuthed = session?.role === 'CITIZEN';
+  if (
+    !isCitizenAuthed &&
+    (route === '/' ||
+      route === '/citizen-login' ||
+      route === '/citizen-register' ||
+      route === '/citizen-recovery')
+  ) {
+    return (
+      <CitizenEntryGatewayPage
+        isOnline={isOnline}
+        onNavigate={navigate}
+        {...(route !== '/' ? { backRoute: '/' as PageRoute } : {})}
+      >
+        {route === '/citizen-login' ? (
+          <CitizenLoginPage onNavigate={navigate} />
+        ) : route === '/citizen-register' ? (
+          <CitizenRegistrationPage onNavigate={navigate} />
+        ) : route === '/citizen-recovery' ? (
+          <AccountRecoveryPage onNavigate={navigate} />
+        ) : undefined}
+      </CitizenEntryGatewayPage>
+    );
+  }
+
   const navItems: NavItem[] = [
-    { route: '/', label: 'Home Overview' },
-    { route: '/report', label: t('nav.tabReportHelp'), accent: 'danger' },
+    { route: '/citizen-home', label: 'Home Overview' },
+    { route: '/quick-emergency', label: 'Quick Emergency', accent: 'danger' },
+    { route: '/report', label: t('nav.tabReportHelp') },
     { route: '/track', label: t('nav.tabTrackRequest') },
     { route: '/alerts', label: t('alerts.heading') },
     { route: '/preparedness', label: t('nav.tabPreparedness') },
     { route: '/shelters', label: t('nav.tabShelters') },
-    { route: '/family-card', label: t('nav.tabFamilyCard') }
+    { route: '/family-card', label: t('nav.tabFamilyCard') },
+    {
+      route: isCitizenAuthed ? '/account' : '/citizen-login',
+      label: isCitizenAuthed ? 'My Account' : 'Citizen Account'
+    }
   ];
-
-  const volunteerPortalHref = getPortalUrl('volunteer', import.meta.env);
 
   return (
     <PortalLayout
@@ -129,7 +187,7 @@ export function App() {
       portalAccentBg="bg-[#6257D9]"
       layoutMode="topbar"
       navItems={navItems}
-      crossPortalLinks={[{ label: 'Volunteer Portal', href: volunteerPortalHref }]}
+      crossPortalLinks={[]}
       showStaffPortalsButton={false}
       currentRoute={route}
       pageTitle="Citizen Emergency Portal"
@@ -144,12 +202,20 @@ export function App() {
       onLogout={() => void logout()}
       onNavigate={navigate}
     >
-      {route === '/' && (
+      {(route === '/' || route === '/citizen-home') && (
         <CitizenHomePage
           selectedRegionId={selectedRegionId}
           onSelectRegion={setSelectedRegionId}
           onRegionsLoaded={setRegions}
           onNavigate={navigate}
+          onTrackReferenceCode={(referenceCode) => {
+            setActiveGuestCreds((prev) =>
+              prev?.referenceCode === referenceCode ? prev : { referenceCode, trackingSecret: '' }
+            );
+            navigate('/track');
+          }}
+          showRolePortalCards={false}
+          showRegionSelector={false}
           health={health}
           healthError={healthError}
           loadingHealth={loadingHealth}
@@ -157,11 +223,43 @@ export function App() {
         />
       )}
 
-      {route !== '/' && (
-        <RegionsPanel
+      {route === '/quick-emergency' && (
+        <QuickEmergencyPanel
           selectedRegionId={selectedRegionId}
-          onSelectRegion={setSelectedRegionId}
-          onRegionsLoaded={setRegions}
+          isOnline={isOnline}
+          syncEpoch={syncEpoch}
+          session={session}
+          onQueuedCountChange={setQueuedOutboxCount}
+          onUseTrackingCredentials={(creds) => {
+            setActiveGuestCreds(creds);
+            navigate('/track');
+          }}
+          onOpenCitizenAuth={() => navigate('/citizen-login')}
+        />
+      )}
+      {route === '/citizen-login' && <CitizenLoginPage onNavigate={navigate} />}
+      {route === '/citizen-register' && <CitizenRegistrationPage onNavigate={navigate} />}
+      {route === '/citizen-recovery' && <AccountRecoveryPage onNavigate={navigate} />}
+      {(route === '/account' ||
+        route === '/account/profile' ||
+        route === '/account/locations' ||
+        route === '/account/history') && (
+        <CitizenDashboard
+          session={session}
+          activeTab={
+            route === '/account/locations'
+              ? 'locations'
+              : route === '/account/history'
+                ? 'history'
+                : 'profile'
+          }
+          onNavigate={navigate}
+          onTrackReferenceCode={(referenceCode) => {
+            setActiveGuestCreds((prev) =>
+              prev?.referenceCode === referenceCode ? prev : { referenceCode, trackingSecret: '' }
+            );
+            navigate('/track');
+          }}
         />
       )}
 
@@ -170,6 +268,7 @@ export function App() {
           selectedRegionId={selectedRegionId}
           isOnline={isOnline}
           syncEpoch={syncEpoch}
+          session={session}
           onQueuedCountChange={setQueuedOutboxCount}
           onUseTrackingCredentials={(creds) => {
             setActiveGuestCreds(creds);
@@ -192,6 +291,7 @@ export function App() {
           isOnline={isOnline}
           onSelectRegion={setSelectedRegionId}
           onRegionsLoaded={setRegions}
+          showRegionSelector={false}
         />
       )}
       {route === '/family-card' && <FamilyCardPanel />}

@@ -50,3 +50,9 @@
 | **Phase 8** | Workbox precaching, IndexedDB persistent queues, lifecycle sync (`online`/`visibilitychange`/`SyncManager`), lost-response recovery & conflict UI | Playwright offline/flaky-network E2E across restart, honest local vs. server status, `409` responder note preservation (`RDM-03`) |
 | **Phase 9** | In-app notifications (`DEC-11`), atomic worker (`SKIP LOCKED`/DLQ), `is_simulated`-separated analytics, Admin console & retention/anonymization jobs | Worker crash-recovery/DLQ tests, analytics isolation check, PII anonymization preserving `audit_logs` |
 | **Phase 10** | Full Section 16 Tamil Nadu flood E2E demo, OWASP security scan, `k6` surge test (`DEC-01`), backup/restore RTO/RPO drill, DPDP legal gate (`DEC-12`) | Reproducible `k6` (`p95 <= 500ms @ 100 req/s`), `RTO <= 4h`/`RPO <= 15m` restore log, 0 critical/high vulns, legal sign-off |
+
+---
+
+## Post-Phase-10 Owner-Authorized Enhancement Increment (`DEC-04-ADD`, 2026-12-14)
+
+- **Scope:** Additive Citizen Emergency Profile (`0008` migration, `/api/v1/citizens/*`, `/api/v1/admin/citizens/*`) and Quick Emergency intake (`/quick-emergency` with `LIVE_GPS`/`SAVED_HOME`/`SAVED_WORKPLACE`/`MANUAL` distinction and browser speech-to-text) integrated without renumbering original Phases 0–10 or breaking guest workflows (`DEC-04`), Family Card local-only rules (`DEC-08`), or deferred items (`DEC-02`, `DEC-11`, `DEC-12`, `DEC-13`).

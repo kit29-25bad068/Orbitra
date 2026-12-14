@@ -63,7 +63,13 @@ export function App() {
   const route: PageRoute =
     rawRoute === '/' || !RESPONDER_ROUTES.has(rawRoute) ? '/responder' : rawRoute;
 
-  if (!loading && (!session || route === '/responder-login')) {
+  const isAuthorized =
+    session?.role === 'FIELD_RESPONDER' ||
+    session?.role === 'VOLUNTEER' ||
+    session?.role === 'COORDINATOR' ||
+    session?.role === 'ADMINISTRATOR';
+
+  if (!loading && (!isAuthorized || route === '/responder-login')) {
     return (
       <RoleLoginPage
         expectedRole="FIELD_RESPONDER"
@@ -89,12 +95,6 @@ export function App() {
     { route: '/responder/map', label: 'Field Locations' },
     { route: '/responder/notifications', label: 'Notifications' }
   ];
-
-  const isAuthorized =
-    session?.role === 'FIELD_RESPONDER' ||
-    session?.role === 'VOLUNTEER' ||
-    session?.role === 'COORDINATOR' ||
-    session?.role === 'ADMINISTRATOR';
 
   return (
     <PortalLayout

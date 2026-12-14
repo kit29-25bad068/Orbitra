@@ -1,6 +1,7 @@
 import type {
   NotificationChannel,
   NotificationDeliveryStatus,
+  NotificationDetailResponse,
   NotificationItem,
   NotificationReadResponse
 } from '@orbitra/shared';
@@ -40,4 +41,18 @@ export interface NotificationsRepository {
     allowedRegionIds: readonly string[];
     allowGlobal: boolean;
   }): Promise<NotificationReadResponse | null>;
+  getNotificationDetailForActor(params: {
+    notificationId: string;
+    userId: string;
+    role: string;
+    permissions: readonly string[];
+    allowedRegionIds: readonly string[];
+    allowGlobal: boolean;
+    volunteerVerificationStatus: string | null;
+    includeSimulated: boolean;
+  }): Promise<
+    | { status: 'NOT_FOUND' }
+    | { status: 'FORBIDDEN_SIMULATION' }
+    | { status: 'OK'; detail: NotificationDetailResponse }
+  >;
 }

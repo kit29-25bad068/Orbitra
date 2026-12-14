@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { RegionSummary } from '@orbitra/shared';
+import type { NotificationItem, RegionSummary } from '@orbitra/shared';
+import { apiRequest } from '@orbitra/api-client';
 import { useHybridSyncScheduler } from '@orbitra/api-client/syncEngine';
 import { RoleLoginPage, useAuth } from '@orbitra/authentication';
 import { getPortalUrl } from '@orbitra/shared-config/portalUrls';
@@ -36,7 +37,34 @@ export function App() {
   const [selectedRegionId, setSelectedRegionId] = useState<string>('');
   const [regions, setRegions] = useState<RegionSummary[]>([]);
   const [responderOutboxCount, setResponderOutboxCount] = useState(0);
+  const [unreadNotifCount, setUnreadNotifCount] = useState(0);
   const [syncEpoch, setSyncEpoch] = useState(0);
+
+  useEffect(() => {
+    if (!session || (session.role !== 'VOLUNTEER' && session.role !== 'COORDINATOR')) {
+      setUnreadNotifCount(0);
+      return;
+    }
+    let cancelled = false;
+    const pollUnread = async () => {
+      try {
+        const res = await apiRequest<{ items?: NotificationItem[] }>(
+          '/notifications?includeSimulated=false&unreadOnly=true&limit=50'
+        );
+        if (!cancelled) {
+          setUnreadNotifCount(res.items?.length ?? 0);
+        }
+      } catch {
+        // Ignore transient poll errors
+      }
+    };
+    void pollUnread();
+    const timer = setInterval(() => void pollUnread(), 10_000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [session]);
 
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
@@ -64,8 +92,10 @@ export function App() {
 
   const route: PageRoute =
     rawRoute === '/' || !VOLUNTEER_ROUTES.has(rawRoute) ? '/volunteer' : rawRoute;
+  const hasVolunteerAccess =
+    Boolean(session) && (session!.role === 'VOLUNTEER' || session!.role === 'COORDINATOR');
 
-  if (!loading && (!session || route === '/volunteer-login')) {
+  if (!loading && (!hasVolunteerAccess || route === '/volunteer-login')) {
     return (
       <RoleLoginPage
         expectedRole="VOLUNTEER"
@@ -102,7 +132,7 @@ export function App() {
     { route: '/volunteer', label: 'Volunteer Overview' },
     { route: '/volunteer/profile', label: 'Profile & Availability' },
     { route: '/volunteer/tasks', label: 'Verified Tasks' },
-    { route: '/volunteer/notifications', label: 'Notifications' }
+    { route: '/volunteer/notifications', label: 'Notifications', badgeCount: unreadNotifCount }
   ];
 
   return (
@@ -150,7 +180,11 @@ export function App() {
             onRegionsLoaded={setRegions}
           />
           {route === '/volunteer' && (
-            <VolunteerDashboardView selectedRegionId={selectedRegionId} onNavigate={navigate} />
+            <VolunteerDashboardView
+              selectedRegionId={selectedRegionId}
+              onNavigate={navigate}
+              onUnreadCountChange={setUnreadNotifCount}
+            />
           )}
           {route === '/volunteer/profile' && <VolunteerProfileView />}
           {route === '/volunteer/tasks' && (

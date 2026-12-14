@@ -116,3 +116,11 @@ Per approved **Project Owner Option B Decision** (expanding the catalogue from `
 ## 6. Two-Person Alert Control Enforcement (`DEC-06`, `DB-03`, `API-03`)
 - An alert's `author_user_id` cannot execute `REVIEW`, `AUTHORIZE`, or `PUBLISH`.
 - Furthermore, `authorizer_user_id` cannot equal `reviewer_user_id`, ensuring independent review and authorization before publication (`PUBLISHED`).
+
+---
+
+## 7. Citizen Profile & Quick Emergency RBAC Addendum (2026-12-14, `DEC-04-ADD`)
+
+- **Five Roles & 36 Permissions Preserved (`DEC-10`):** No new primary role or bypass of the 36-permission catalogue is introduced; `CITIZEN` keeps its 6 baseline permissions (`preparedness:read`, `shelters:read`, `alerts:read_public`, `distress:submit_guest`, `distress:track_token`, `distress:append_token`).
+- **Role-Isolated Endpoints:** `/api/v1/citizens/me/*` enforces `allowedRoles: ['CITIZEN']`, CSRF validation on mutations, strict `user_id = principal.userId` ownership filtering, and `Cache-Control: no-store`. Staff roles (`VOLUNTEER`, `COORDINATOR`, `FIELD_RESPONDER`, `ADMINISTRATOR`) cannot call `/api/v1/citizens/me/*`, and `CITIZEN` accounts receive `403` on staff/admin/coordinator/volunteer endpoints.
+- **Administrator-Assisted Recovery:** `GET /api/v1/admin/citizens/recovery-requests` and `POST /api/v1/admin/citizens/:userId/recovery-token` require `ADMINISTRATOR` (`ADMIN_USERS_MANAGE`) + CSRF + documented verification method/notes, setting `users.must_change_password = true` until reset/rotated.
