@@ -24,6 +24,8 @@ export const EnvSchema = z
       .enum(['true', 'false'])
       .optional()
       .transform((val) => (val === undefined ? undefined : val === 'true')),
+    TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).optional(),
+    TRUST_PROXY_CIDRS: z.string().optional(),
     JSON_BODY_LIMIT_BYTES: z.coerce.number().int().positive().max(MAX_JSON_BODY_BYTES).default(MAX_JSON_BODY_BYTES),
     IDEMPOTENCY_TTL_HOURS: z.coerce.number().int().min(1).max(168).default(48),
     DEFAULT_LOCALE: z.enum(SUPPORTED_LOCALES).default('ta')

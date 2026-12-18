@@ -95,7 +95,10 @@ export async function seedRbacAndPlatformConfig(client: SqlExecutorClient): Prom
  * Boundary polygon is an explicit synthetic dev placeholder (`PENDING_LICENSING_DO_NOT_USE_PROD`).
  * Real government/OSM GIS boundary datasets require license verification before operational use.
  */
-export async function seedTamilNaduDemoGeography(client: SqlExecutorClient): Promise<{
+export async function seedTamilNaduDemoGeography(
+  client: SqlExecutorClient,
+  opts?: { skipSyntheticBoundary?: boolean }
+): Promise<{
   regionCode: string;
   districtCode: string;
   districtCount: number;
@@ -147,13 +150,20 @@ export async function seedTamilNaduDemoGeography(client: SqlExecutorClient): Pro
       }
     }
 
-    await client.query(
-      `INSERT INTO geographic_boundaries (entity_type, district_id, boundary_geom, source_name, license_type)
-       VALUES ('DISTRICT', $1, ST_Multi(ST_GeomFromText($2, 4326)), $3, $4)
-       ON CONFLICT (district_id) WHERE district_id IS NOT NULL
-       DO UPDATE SET source_name = EXCLUDED.source_name, license_type = EXCLUDED.license_type, updated_at = now()`,
-      [district.id, demoBoundary.wktPolygon, demoBoundary.sourceName, demoBoundary.licenseType]
-    );
+    const skipSyntheticBoundary =
+      opts?.skipSyntheticBoundary === true ||
+      process.env['NODE_ENV'] === 'production' ||
+      process.env['NODE_ENV'] === 'staging';
+
+    if (!skipSyntheticBoundary) {
+      await client.query(
+        `INSERT INTO geographic_boundaries (entity_type, district_id, boundary_geom, source_name, license_type)
+         VALUES ('DISTRICT', $1, ST_Multi(ST_GeomFromText($2, 4326)), $3, $4)
+         ON CONFLICT (district_id) WHERE district_id IS NOT NULL
+         DO UPDATE SET source_name = EXCLUDED.source_name, license_type = EXCLUDED.license_type, updated_at = now()`,
+        [district.id, demoBoundary.wktPolygon, demoBoundary.sourceName, demoBoundary.licenseType]
+      );
+    }
 
     await client.query('COMMIT');
     return {

@@ -35,7 +35,11 @@ export interface RegionsRepository {
     actorRole: string;
     correlationId: string;
   }): Promise<RegionSummary | null>;
-  findContainingJurisdiction(lat: number, lng: number): Promise<SpatialContainmentMatch | null>;
+  findContainingJurisdiction(
+    lat: number,
+    lng: number,
+    opts?: { allowUnlicensedDemo?: boolean }
+  ): Promise<SpatialContainmentMatch | null>;
 }
 
 export function createKyselyRegionsRepo(db: Kysely<Phase2Database>): RegionsRepository {
@@ -219,7 +223,7 @@ export function createKyselyRegionsRepo(db: Kysely<Phase2Database>): RegionsRepo
       });
     },
 
-    async findContainingJurisdiction(lat, lng) {
+    async findContainingJurisdiction(lat, lng, opts) {
       if (lat < -90 || lat > 90 || lng < -180 || lng > 180) {
         throw AppError.unprocessable(
           'Coordinates out of WGS84 EPSG:4326 bounds.',
@@ -227,15 +231,29 @@ export function createKyselyRegionsRepo(db: Kysely<Phase2Database>): RegionsRepo
         );
       }
 
-      const result = await sql<{ region_id: string; district_id: string }>`
-        SELECT d.region_id, d.id AS district_id
-        FROM geographic_boundaries gb
-        INNER JOIN districts d ON d.id = gb.district_id
-        WHERE gb.entity_type = 'DISTRICT'
-          AND d.is_active = TRUE
-          AND ST_Contains(gb.boundary_geom, ST_SetSRID(ST_Point(${lng}, ${lat}), 4326))
-        LIMIT 1
-      `.execute(db);
+      const allowUnlicensed = opts?.allowUnlicensedDemo === true;
+      const result = allowUnlicensed
+        ? await sql<{ region_id: string; district_id: string }>`
+            SELECT d.region_id, d.id AS district_id
+            FROM geographic_boundaries gb
+            INNER JOIN districts d ON d.id = gb.district_id
+            WHERE gb.entity_type = 'DISTRICT'
+              AND d.is_active = TRUE
+              AND ST_Contains(gb.boundary_geom, ST_SetSRID(ST_Point(${lng}, ${lat}), 4326))
+            LIMIT 1
+          `.execute(db)
+        : await sql<{ region_id: string; district_id: string }>`
+            SELECT d.region_id, d.id AS district_id
+            FROM geographic_boundaries gb
+            INNER JOIN districts d ON d.id = gb.district_id
+            WHERE gb.entity_type = 'DISTRICT'
+              AND d.is_active = TRUE
+              AND gb.license_type IN ('ODBL', 'CC-BY-4.0', 'GODL-INDIA', 'PUBLIC_DOMAIN')
+              AND gb.license_type <> 'PENDING_LICENSING_DO_NOT_USE_PROD'
+              AND gb.source_name <> 'ORBITRA_SYNTHETIC_BBOX_DEV_ONLY'
+              AND ST_Contains(gb.boundary_geom, ST_SetSRID(ST_Point(${lng}, ${lat}), 4326))
+            LIMIT 1
+          `.execute(db);
 
       const row = result.rows[0];
       return row ? { regionId: row.region_id, districtId: row.district_id } : null;

@@ -10,6 +10,10 @@ export const config: VercelConfig = {
     routes.rewrite('/(.*)', '/index.html')
   ],
   headers: [
+    routes.header('/api/(.*)', [
+      { key: 'x-vercel-enable-rewrite-caching', value: '0' },
+      { key: 'Cache-Control', value: 'no-store' }
+    ]),
     routes.cacheControl('/sw.js', { noCache: true, mustRevalidate: true })
   ]
 };

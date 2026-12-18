@@ -138,9 +138,27 @@ export interface CreateAppOptions {
   phase9Deps?: Phase9RouteDeps;
 }
 
+export function resolveTrustProxySetting(
+  config: Pick<AppConfig, 'NODE_ENV' | 'TRUST_PROXY_HOPS' | 'TRUST_PROXY_CIDRS'>
+): number | string[] {
+  if (config.TRUST_PROXY_CIDRS && config.TRUST_PROXY_CIDRS.trim().length > 0) {
+    const cidrs = config.TRUST_PROXY_CIDRS.split(',')
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+    if (cidrs.length > 0) {
+      return cidrs;
+    }
+  }
+  if (config.TRUST_PROXY_HOPS !== undefined) {
+    return config.TRUST_PROXY_HOPS;
+  }
+  return config.NODE_ENV === 'production' || config.NODE_ENV === 'staging' ? 1 : 0;
+}
+
 export function createApp(opts: CreateAppOptions): Express {
   const logger = opts.logger ?? createLogger({ level: opts.config.LOG_LEVEL });
   const app = express();
+  app.set('trust proxy', resolveTrustProxySetting(opts.config));
 
   const allowedOrigins = new Set<string>([opts.config.APP_ORIGIN]);
   if (opts.config.ALLOWED_ORIGINS) {

@@ -235,7 +235,7 @@ export function RoleLoginPage({
                       <AlertBanner
                         tone="warning"
                         title="Different Browser Session Active"
-                        description={`This browser currently holds a ${session.role} session (${session.fullName}) on localhost. Sign in with your ${expectedRole} credentials below to switch, or sign out.`}
+                        description={`A ${session.role} session (${session.fullName}) is currently active in this browser. Sign in with your ${expectedRole} credentials below to switch, or sign out.`}
                       />
                       <div className="flex flex-wrap gap-2">
                         {!hideSiblingRoleLinks ? (
