@@ -9,6 +9,7 @@ import type {
   CitizenSavedLocation,
   CitizenSavedLocationCreate,
   CitizenSavedLocationPatch,
+  DistressTrackRedactedResponse,
   PrimaryRole
 } from '@orbitra/shared';
 
@@ -82,6 +83,11 @@ export interface CitizenRepository {
   }): Promise<boolean>;
 
   listCitizenDistressHistory(userId: string): Promise<CitizenHistoryItem[]>;
+
+  getCitizenDistressStatus(
+    userId: string,
+    requestId: string
+  ): Promise<DistressTrackRedactedResponse | null>;
 
   buildConsentedDistressSnapshot(input: CitizenConsentSnapshotInput): Promise<Record<string, unknown> | null>;
 

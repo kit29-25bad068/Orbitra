@@ -562,6 +562,7 @@ export function CoordinatorConsolePanel({ selectedRegionId }: CoordinatorConsole
                       <span className="text-slate-600">
                         {inc.hazardCategory} • {inc.priorityBand} • v{inc.version}
                       </span>
+                      <span className="font-mono text-[11px] text-slate-500">ID: {inc.id}</span>
                     </div>
                     <StatusBadge variant="SERVER_CONFIRMED" label={inc.status} />
                   </div>

@@ -146,11 +146,13 @@ export function App() {
         </div>
       ) : (
         <>
-          <RegionsPanel
-            selectedRegionId={selectedRegionId}
-            onSelectRegion={setSelectedRegionId}
-            onRegionsLoaded={setRegions}
-          />
+          {route !== '/admin/regions' && (
+            <RegionsPanel
+              selectedRegionId={selectedRegionId}
+              onSelectRegion={setSelectedRegionId}
+              onRegionsLoaded={setRegions}
+            />
+          )}
           {route === '/admin' && (
             <div className="space-y-6">
               <AdminOverviewView health={health} />

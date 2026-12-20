@@ -12,7 +12,7 @@ export function createDbClients(databaseUrl: string): DbClients {
     connectionString: databaseUrl,
     max: 15,
     idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 5_000
+    connectionTimeoutMillis: 15_000
   });
   const db = new Kysely<Phase2Database>({
     dialect: new PostgresDialect({ pool })

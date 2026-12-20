@@ -337,6 +337,8 @@ describe('@orbitra/frontend Phase 9 Notifications, Analytics & Administration UI
     expect(screen.getByText(/Tamil Nadu \(TN\)/)).toBeDefined();
     expect(screen.getByText(/AI_ENABLED=false/)).toBeDefined();
     expect(screen.getByText(/\[REDACTED_DB_URI\] error/)).toBeDefined();
+    expect(screen.getAllByText(/Admin-Assisted Citizen Account Recovery/)).toHaveLength(1);
+    expect(screen.getByText(new RegExp(`UUID: ${ADMIN_USER_ID}`))).toBeDefined();
 
     // Open expandable notification detail drawer
     fireEvent.click(screen.getByRole('button', { name: 'View Details' }));

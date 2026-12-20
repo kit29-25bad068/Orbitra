@@ -879,9 +879,11 @@ describe('Phase 3 Authentication, Password Recovery, CSRF, 7-Dimension RBAC, Reg
     const pgRegionsRepo = createKyselyRegionsRepo(kyselyDb);
 
     await pgAuthRepo.findUserByIdentifier('MixedCase@Orbitra.ORG');
+    await pgAuthRepo.listVolunteersForCoordinator({ regionIds: ['11111111-1111-4111-8111-111111111111'] });
     await pgRegionsRepo.findContainingJurisdiction(13.0827, 80.2707);
 
     expect(compiledQueries.some((q) => q.includes('lower(email) = $1'))).toBe(true);
+    expect(compiledQueries.some((q) => q.includes('volunteer_profiles'))).toBe(true);
     expect(
       compiledQueries.some((q) => q.includes('ST_Contains(gb.boundary_geom, ST_SetSRID(ST_Point('))
     ).toBe(true);

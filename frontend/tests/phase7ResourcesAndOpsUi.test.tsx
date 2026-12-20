@@ -206,6 +206,23 @@ describe('@orbitra/frontend Phase 7 Coordinator Operations, Priority Override & 
           )
         );
       }
+      if (url.includes('/assignments/eligible-staff')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              items: [
+                {
+                  userId: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee2',
+                  fullName: 'Ravi Responder',
+                  role: 'FIELD_RESPONDER',
+                  volunteerVerificationStatus: null
+                }
+              ]
+            }),
+            { status: 200 }
+          )
+        );
+      }
       if (url.includes('/assignments') && (!init?.method || init.method === 'GET')) {
         return Promise.resolve(
           new Response(

@@ -108,6 +108,24 @@ export function createCoordinatorVolunteerVerifyRouter(deps: {
     ...(deps.auditRepo ? { auditRepo: deps.auditRepo } : {})
   };
 
+  router.get(
+    '/',
+    authorize(guardDeps, {
+      allowedRoles: ['COORDINATOR', 'ADMINISTRATOR'],
+      requiredPermissions: [PERMISSION_CODES.VOLUNTEERS_REVIEW],
+      allowGlobalAdmin: true
+    }),
+    async (req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      const principal = req.authPrincipal!;
+      const items = await deps.authRepo.listVolunteersForCoordinator({
+        regionIds: principal.regionIds,
+        isGlobalAdmin: principal.role === 'ADMINISTRATOR'
+      });
+      res.status(200).json({ items });
+    }
+  );
+
   router.post(
     '/:userId/verify',
     authorize(guardDeps, {

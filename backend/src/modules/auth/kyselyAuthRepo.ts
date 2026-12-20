@@ -3,6 +3,7 @@ import { sql, type Kysely, type Transaction } from 'kysely';
 import {
   DEFAULT_ROLE_PERMISSIONS,
   normalizeMobileNumber,
+  type CoordinatorVolunteerItem,
   type PrimaryRole,
   type VolunteerProfileResponse,
   type VolunteerVerificationStatus
@@ -501,6 +502,42 @@ export function createKyselyAuthRepo(db: Kysely<Phase2Database>): AuthRepository
         requiredSkills: ['FIRST_AID', 'EVACUATION_SUPPORT'],
         status: 'OPEN'
       }));
+    },
+
+    async listVolunteersForCoordinator({ regionIds, isGlobalAdmin = false }) {
+      if (!isGlobalAdmin && regionIds.length === 0) return [];
+      let query = db
+        .selectFrom('volunteer_profiles as vp')
+        .innerJoin('users as u', 'u.id', 'vp.user_id')
+        .innerJoin('user_region_assignments as ura', (join) =>
+          join.onRef('ura.user_id', '=', 'u.id').on('ura.revoked_at', 'is', null)
+        )
+        .select([
+          'u.id as userId',
+          'u.full_name as fullName',
+          'ura.region_id as regionId',
+          'vp.verification_status as verificationStatus',
+          'vp.availability_status as availabilityStatus',
+          'vp.skills_json as skillsJson',
+          'vp.created_at as createdAt'
+        ])
+        .orderBy('vp.created_at', 'desc')
+        .limit(100);
+
+      if (!isGlobalAdmin) {
+        query = query.where('ura.region_id', 'in', [...regionIds]);
+      }
+
+      const rows = await query.execute();
+      return rows.map((r) => ({
+        userId: r.userId,
+        fullName: r.fullName,
+        regionId: r.regionId,
+        verificationStatus: r.verificationStatus,
+        availabilityStatus: r.availabilityStatus,
+        skills: r.skillsJson,
+        createdAt: new Date(r.createdAt).toISOString()
+      })) satisfies CoordinatorVolunteerItem[];
     },
 
     async getVolunteerRegionId(userId) {

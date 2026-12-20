@@ -1,5 +1,6 @@
 import type {
   AssignmentSummary,
+  DispatchEligibleStaffItem,
   FieldUpdateResponse,
   PrimaryRole
 } from '@orbitra/shared';
@@ -18,6 +19,11 @@ export interface AssignmentsRepository {
     cursor?: string | undefined;
     limit: number;
   }): Promise<{ items: AssignmentSummary[]; nextCursor: string | null; hasMore: boolean }>;
+
+  listEligibleDispatchStaff(input: {
+    regionIds: readonly string[];
+    isGlobalAdmin?: boolean;
+  }): Promise<DispatchEligibleStaffItem[]>;
 
   listActiveAssignmentsForResponder(input: {
     userId: string;

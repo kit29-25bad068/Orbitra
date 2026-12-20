@@ -8,13 +8,17 @@ import {
   CitizenProfileResponseSchema,
   CitizenSavedLocationSchema,
   DEFAULT_ROLE_PERMISSIONS,
+  DistressTrackRedactedResponseSchema,
   normalizeMobileNumber,
   STANDARD_ERROR_CODES,
   type AdminCitizenRecoveryItem,
+  type AssignmentStatusSummary,
   type CitizenDeletionResponse,
   type CitizenHistoryItem,
   type CitizenProfileResponse,
-  type CitizenSavedLocation
+  type CitizenSavedLocation,
+  type DistressTrackRedactedResponse,
+  type IncidentStatus
 } from '@orbitra/shared';
 import type { Phase2Database } from '../../db/types.js';
 import { AppError } from '../../lib/errors.js';
@@ -766,6 +770,101 @@ export function createKyselyCitizensRepo(db: Kysely<Phase2Database>): CitizenRep
           createdAt: new Date(r.created_at).toISOString(),
           updatedAt: new Date(r.updated_at).toISOString()
         });
+      });
+    },
+
+    async getCitizenDistressStatus(userId, requestId): Promise<DistressTrackRedactedResponse | null> {
+      const row = await db
+        .selectFrom('distress_requests as dr')
+        .innerJoin('regions as r', 'r.id', 'dr.region_id')
+        .innerJoin('districts as d', 'd.id', 'dr.district_id')
+        .leftJoin('localities as l', 'l.id', 'dr.locality_id')
+        .select([
+          'dr.id',
+          'dr.reference_code',
+          'dr.status',
+          'dr.is_simulated',
+          'dr.category_code',
+          'dr.effective_urgency_level',
+          'dr.effective_affected_count',
+          'dr.effective_water_depth_cm',
+          'dr.anonymized_at',
+          'dr.created_at',
+          'dr.updated_at',
+          'r.name_en as region_name',
+          'd.name_en as district_name',
+          'l.name_en as locality_name'
+        ])
+        .where('dr.id', '=', requestId)
+        .where('dr.submitted_by_user_id', '=', userId)
+        .where('dr.is_simulated', '=', false)
+        .executeTakeFirst();
+
+      if (!row) return null;
+
+      const activeLink = await db
+        .selectFrom('incident_requests as ir')
+        .innerJoin('incidents as i', 'i.id', 'ir.incident_id')
+        .select(['i.status as incident_status'])
+        .where('ir.distress_request_id', '=', requestId)
+        .where('ir.link_status', '=', 'ACTIVE')
+        .executeTakeFirst();
+
+      const updates = await db
+        .selectFrom('distress_request_updates')
+        .select([
+          'sequence_no',
+          'actor_type',
+          'update_note',
+          'affected_count_delta',
+          'resulting_effective_count',
+          'created_at'
+        ])
+        .where('distress_request_id', '=', requestId)
+        .orderBy('sequence_no', 'asc')
+        .execute();
+
+      const incStatus: IncidentStatus | undefined = activeLink?.incident_status;
+      const assignmentStatusSummary: AssignmentStatusSummary = !incStatus
+        ? 'UNASSIGNED'
+        : incStatus === 'IN_PROGRESS'
+          ? 'IN_PROGRESS'
+          : incStatus === 'RESOLVED' ||
+              incStatus === 'CLOSED' ||
+              incStatus === 'INVALID' ||
+              incStatus === 'DUPLICATE_CLOSED'
+            ? 'COMPLETED'
+            : 'ASSIGNED';
+
+      const locationSummary = row.anonymized_at
+        ? `${row.district_name} (Anonymized)`
+        : row.locality_name
+          ? `${row.locality_name}, ${row.district_name}`
+          : row.district_name;
+
+      return DistressTrackRedactedResponseSchema.parse({
+        requestId: row.id,
+        referenceCode: row.reference_code,
+        status: row.status,
+        isSimulated: row.is_simulated,
+        categoryCode: row.category_code,
+        effectiveUrgencyLevel: row.effective_urgency_level,
+        effectiveAffectedCount: row.effective_affected_count,
+        effectiveWaterDepthCm: row.effective_water_depth_cm,
+        regionName: row.region_name,
+        districtName: row.district_name,
+        locationSummary,
+        assignmentStatusSummary,
+        appendHistory: updates.map((u) => ({
+          sequenceNo: u.sequence_no,
+          actorType: u.actor_type,
+          updateNote: row.anonymized_at ? null : u.update_note,
+          affectedCountDelta: u.affected_count_delta,
+          resultingEffectiveCount: u.resulting_effective_count,
+          createdAt: new Date(u.created_at).toISOString()
+        })),
+        createdAt: new Date(row.created_at).toISOString(),
+        updatedAt: new Date(row.updated_at).toISOString()
       });
     },
 

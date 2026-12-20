@@ -399,6 +399,39 @@ describe('Citizen Emergency Profile & Quick Emergency UI', () => {
           )
         );
       }
+      if (url.endsWith('/citizens/me/distress-requests/66666666-6666-4666-8666-666666666666')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              requestId: '66666666-6666-4666-8666-666666666666',
+              referenceCode: 'ORB-TN-HIST001',
+              status: 'ASSIGNED',
+              isSimulated: false,
+              categoryCode: 'MEDICAL',
+              effectiveUrgencyLevel: 'HIGH',
+              effectiveAffectedCount: 2,
+              effectiveWaterDepthCm: null,
+              regionName: 'Tamil Nadu',
+              districtName: 'Chennai',
+              locationSummary: 'Adyar, Chennai',
+              assignmentStatusSummary: 'ASSIGNED',
+              appendHistory: [
+                {
+                  sequenceNo: 1,
+                  actorType: 'COORDINATOR',
+                  updateNote: 'Ambulance unit dispatched.',
+                  affectedCountDelta: 0,
+                  resultingEffectiveCount: 2,
+                  createdAt: new Date().toISOString()
+                }
+              ],
+              createdAt: new Date().toISOString(),
+              updatedAt: new Date().toISOString()
+            }),
+            { status: 200 }
+          )
+        );
+      }
       if (url.includes('/citizens/me/distress-requests')) {
         return Promise.resolve(
           new Response(
@@ -457,6 +490,11 @@ describe('Citizen Emergency Profile & Quick Emergency UI', () => {
 
     await waitFor(() => {
       expect(screen.getByText('ORB-TN-HIST001')).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Live Status' }));
+    await waitFor(() => {
+      expect(screen.getByText(/Dispatch State: ASSIGNED/i)).toBeInTheDocument();
+      expect(screen.getByText(/Ambulance unit dispatched\./i)).toBeInTheDocument();
     });
     fireEvent.click(screen.getByRole('button', { name: /Open Tracker/i }));
     expect(onTrack).toHaveBeenCalledWith('ORB-TN-HIST001');

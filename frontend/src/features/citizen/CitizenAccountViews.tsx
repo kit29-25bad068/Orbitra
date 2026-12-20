@@ -4,11 +4,13 @@ import {
   CITIZEN_LOCATION_TYPES,
   CITIZEN_RESIDENCE_TYPES,
   CitizenDeletionResponseSchema,
+  DistressTrackRedactedResponseSchema,
   type CitizenHistoryItem,
   type CitizenLocationType,
   type CitizenProfileResponse,
   type CitizenResidenceType,
   type CitizenSavedLocation,
+  type DistressTrackRedactedResponse,
   type SessionInfoResponse
 } from '@orbitra/shared';
 import type { PageRoute } from '../../app/routes.js';
@@ -766,6 +768,9 @@ export function CitizenEmergencyHistory({
   const [items, setItems] = useState<CitizenHistoryItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [detailById, setDetailById] = useState<Record<string, DistressTrackRedactedResponse>>({});
+  const [detailLoadingId, setDetailLoadingId] = useState<string | null>(null);
 
   const loadHistory = useCallback(async () => {
     setLoading(true);
@@ -779,6 +784,25 @@ export function CitizenEmergencyHistory({
       setLoading(false);
     }
   }, []);
+
+  const toggleLiveStatus = async (requestId: string) => {
+    if (expandedId === requestId) {
+      setExpandedId(null);
+      return;
+    }
+    setExpandedId(requestId);
+    setDetailLoadingId(requestId);
+    setErr(null);
+    try {
+      const raw = await apiRequest<unknown>(`/citizens/me/distress-requests/${requestId}`);
+      const parsed = DistressTrackRedactedResponseSchema.parse(raw);
+      setDetailById((prev) => ({ ...prev, [requestId]: parsed }));
+    } catch (e2) {
+      setErr(e2 instanceof ApiRequestError ? `${e2.code}: ${e2.message}` : 'Unable to load live report status.');
+    } finally {
+      setDetailLoadingId(null);
+    }
+  };
 
   useEffect(() => {
     void loadHistory();
@@ -807,32 +831,86 @@ export function CitizenEmergencyHistory({
       ) : null}
 
       <ul className="space-y-2">
-        {items.map((item) => (
-          <li
-            key={item.requestId}
-            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#EAE8F1] p-3 text-xs"
-          >
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono font-bold text-[#25263A]">{item.referenceCode}</span>
-                <StatusBadge variant="OK" label={item.status} />
-                <StatusBadge variant="OK" label={item.locationSource} />
-              </div>
-              <p className="mt-1 text-[#77798B]">
-                {item.categoryCode} • {item.urgencyLevel} • {item.affectedCount} people •{' '}
-                {item.locationSummary} • Input: {item.inputMode} •{' '}
-                {new Date(item.createdAt).toLocaleString()}
-              </p>
-            </div>
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => onTrackReferenceCode(item.referenceCode)}
+        {items.map((item) => {
+          const isOpen = expandedId === item.requestId;
+          const liveDetail = detailById[item.requestId];
+          return (
+            <li
+              key={item.requestId}
+              className="rounded-lg border border-[#EAE8F1] p-3 text-xs space-y-2"
             >
-              Open Tracker →
-            </Button>
-          </li>
-        ))}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono font-bold text-[#25263A]">{item.referenceCode}</span>
+                    <StatusBadge variant="OK" label={item.status} />
+                    <StatusBadge variant="OK" label={item.locationSource} />
+                  </div>
+                  <p className="mt-1 text-[#77798B]">
+                    {item.categoryCode} • {item.urgencyLevel} • {item.affectedCount} people •{' '}
+                    {item.locationSummary} • Input: {item.inputMode} •{' '}
+                    {new Date(item.createdAt).toLocaleString()}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => void toggleLiveStatus(item.requestId)}
+                  >
+                    {isOpen ? 'Hide Live Status' : 'Live Status'}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => onTrackReferenceCode(item.referenceCode)}
+                  >
+                    Open Tracker →
+                  </Button>
+                </div>
+              </div>
+
+              {isOpen ? (
+                <div className="rounded-lg border border-[#EAE8F1] bg-[#FAFAFE] p-3 space-y-1.5">
+                  {detailLoadingId === item.requestId ? (
+                    <p className="text-[#77798B]">Fetching live report status...</p>
+                  ) : liveDetail ? (
+                    <>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-[#25263A]">
+                          Dispatch State: {liveDetail.assignmentStatusSummary}
+                        </span>
+                        <span>•</span>
+                        <span>
+                          Effective Urgency: <strong>{liveDetail.effectiveUrgencyLevel}</strong>
+                        </span>
+                        <span>•</span>
+                        <span>
+                          Effective People: <strong>{liveDetail.effectiveAffectedCount}</strong>
+                        </span>
+                      </div>
+                      <p className="text-[#77798B]">
+                        Region: {liveDetail.regionName} • {liveDetail.locationSummary}
+                      </p>
+                      {liveDetail.appendHistory.length > 0 ? (
+                        <ul className="mt-1 space-y-1 border-t border-[#EAE8F1] pt-1.5">
+                          {liveDetail.appendHistory.map((upd) => (
+                            <li key={upd.sequenceNo} className="text-[11px] text-[#25263A]">
+                              #{upd.sequenceNo} ({upd.actorType}): {upd.updateNote ?? '[Redacted]'} •{' '}
+                              {new Date(upd.createdAt).toLocaleString()}
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="text-[11px] text-[#77798B]">No follow-up notes recorded yet.</p>
+                      )}
+                    </>
+                  ) : null}
+                </div>
+              ) : null}
+            </li>
+          );
+        })}
       </ul>
     </div>
   );

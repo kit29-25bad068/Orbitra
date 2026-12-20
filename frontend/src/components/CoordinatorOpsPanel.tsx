@@ -6,6 +6,8 @@ import {
   PHASE7_RESOURCE_CATEGORIES,
   RESOURCE_TYPES,
   type AssignmentSummary,
+  type DispatchEligibleStaffItem,
+  type IncidentSummary,
   type InventoryItemSummary,
   type InventoryMovementType,
   type ResourceSummary,
@@ -30,6 +32,8 @@ export function CoordinatorOpsPanel({ selectedRegionId }: CoordinatorOpsPanelPro
   const [teams, setTeams] = useState<TeamSummary[]>([]);
   const [inventory, setInventory] = useState<InventoryItemSummary[]>([]);
   const [assignments, setAssignments] = useState<AssignmentSummary[]>([]);
+  const [incidents, setIncidents] = useState<IncidentSummary[]>([]);
+  const [eligibleStaff, setEligibleStaff] = useState<DispatchEligibleStaffItem[]>([]);
   const [includeSimulated, setIncludeSimulated] = useState(true);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -109,8 +113,18 @@ export function CoordinatorOpsPanel({ selectedRegionId }: CoordinatorOpsPanelPro
         setInventory(iRes.items ?? []);
       }
       if (canDispatch) {
-        const aRes = await apiRequest<{ items: AssignmentSummary[] }>(`/assignments?includeSimulated=${sim}`);
+        const [aRes, iRes, sRes] = await Promise.all([
+          apiRequest<{ items: AssignmentSummary[] }>(`/assignments?includeSimulated=${sim}`),
+          apiRequest<{ items: IncidentSummary[] }>(`/incidents?includeSimulated=${sim}`).catch(() => ({
+            items: [] as IncidentSummary[]
+          })),
+          apiRequest<{ items: DispatchEligibleStaffItem[] }>('/assignments/eligible-staff').catch(() => ({
+            items: [] as DispatchEligibleStaffItem[]
+          }))
+        ]);
         setAssignments(aRes.items ?? []);
+        setIncidents(iRes.items ?? []);
+        setEligibleStaff((sRes.items ?? []).filter((s) => typeof s.userId === 'string' && s.userId.length > 0));
       }
     } catch (err) {
       setErrorMsg(
@@ -406,7 +420,7 @@ export function CoordinatorOpsPanel({ selectedRegionId }: CoordinatorOpsPanelPro
                 <li key={r.id} className="flex items-center justify-between gap-2">
                   <span>
                     {r.isSimulated ? <StatusBadge variant="SIMULATED" label={t('status.simulatedBadge')} /> : null}{' '}
-                    <span className="font-mono">{r.id.slice(0, 8)}</span> {r.name} ({r.resourceType})
+                    <span className="font-mono text-[11px]">{r.id}</span> • {r.name} ({r.resourceType})
                   </span>
                   <StatusBadge variant="SERVER_CONFIRMED" label={r.currentStatus} />
                 </li>
@@ -424,6 +438,21 @@ export function CoordinatorOpsPanel({ selectedRegionId }: CoordinatorOpsPanelPro
               className="min-h-[38px] w-full rounded border border-slate-300 px-2"
               required
             />
+            {resources.length > 0 ? (
+              <select
+                aria-label="Pick Backing Resource"
+                value={resources.some((r) => r.id === teamResourceId) ? teamResourceId : ''}
+                onChange={(e) => setTeamResourceId(e.target.value)}
+                className="min-h-[38px] w-full rounded border border-slate-300 bg-white px-2"
+              >
+                <option value="">-- Select Backing Resource --</option>
+                {resources.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name} ({r.resourceType} • {r.currentStatus})
+                  </option>
+                ))}
+              </select>
+            ) : null}
             <input
               type="text"
               value={teamResourceId}
@@ -432,6 +461,27 @@ export function CoordinatorOpsPanel({ selectedRegionId }: CoordinatorOpsPanelPro
               className="min-h-[38px] w-full rounded border border-slate-300 px-2 font-mono"
               required
             />
+            {eligibleStaff.length > 0 ? (
+              <select
+                aria-label="Pick Team Lead"
+                value={eligibleStaff.some((s) => s.userId === teamLeadId) ? teamLeadId : ''}
+                onChange={(e) => {
+                  const nextLead = e.target.value;
+                  setTeamLeadId(nextLead);
+                  if (nextLead && !teamMembersCsv.includes(nextLead)) {
+                    setTeamMembersCsv((prev) => (prev.trim() ? `${prev}, ${nextLead}` : nextLead));
+                  }
+                }}
+                className="min-h-[38px] w-full rounded border border-slate-300 bg-white px-2"
+              >
+                <option value="">-- Select Team Lead (Responder / Verified Volunteer) --</option>
+                {eligibleStaff.map((s) => (
+                  <option key={s.userId} value={s.userId}>
+                    {s.fullName} ({s.role})
+                  </option>
+                ))}
+              </select>
+            ) : null}
             <input
               type="text"
               value={teamLeadId}
@@ -584,6 +634,80 @@ export function CoordinatorOpsPanel({ selectedRegionId }: CoordinatorOpsPanelPro
         <div className="space-y-3 border-t border-slate-200 pt-3 text-xs">
           <form onSubmit={(e) => void handleDispatchAssignment(e)} className="rounded-lg border border-slate-200 p-3 space-y-2">
             <h3 className="font-bold text-slate-900">{t('ops.dispatchAssignmentAction')}</h3>
+            {incidents.length > 0 || resources.length > 0 ? (
+              <div className="grid gap-2 sm:grid-cols-2">
+                {incidents.length > 0 ? (
+                  <select
+                    aria-label="Pick Incident for Dispatch"
+                    value={incidents.some((inc) => inc.id === asnIncidentId) ? asnIncidentId : ''}
+                    onChange={(e) => setAsnIncidentId(e.target.value)}
+                    className="min-h-[38px] rounded border border-slate-300 bg-white px-2"
+                  >
+                    <option value="">-- Select Incident --</option>
+                    {incidents
+                      .filter((inc) => inc.status !== 'CLOSED' && inc.status !== 'INVALID' && inc.status !== 'DUPLICATE_CLOSED')
+                      .map((inc) => (
+                        <option key={inc.id} value={inc.id}>
+                          {inc.incidentCode} • {inc.title} ({inc.status})
+                        </option>
+                      ))}
+                  </select>
+                ) : null}
+                {resources.length > 0 ? (
+                  <select
+                    aria-label="Pick Available Resource for Dispatch"
+                    value={resources.some((r) => r.id === asnResourceId) ? asnResourceId : ''}
+                    onChange={(e) => setAsnResourceId(e.target.value)}
+                    className="min-h-[38px] rounded border border-slate-300 bg-white px-2"
+                  >
+                    <option value="">-- Select Available Resource --</option>
+                    {resources
+                      .filter((r) => r.currentStatus === 'AVAILABLE')
+                      .map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.name} ({r.resourceType})
+                        </option>
+                      ))}
+                  </select>
+                ) : null}
+              </div>
+            ) : null}
+            {eligibleStaff.length > 0 ? (
+              <div className="rounded border border-slate-200 bg-slate-50 p-2 space-y-1">
+                <span className="block font-semibold text-slate-800">
+                  Select Responders / Verified Volunteers:
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  {eligibleStaff.map((s) => {
+                    const currentIds = asnMembersCsv
+                      .split(',')
+                      .map((x) => x.trim())
+                      .filter(Boolean);
+                    const checked = currentIds.includes(s.userId);
+                    return (
+                      <label
+                        key={s.userId}
+                        className="inline-flex items-center gap-1.5 rounded border border-slate-200 bg-white px-2 py-1"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            const next = e.target.checked
+                              ? [...new Set([...currentIds, s.userId])]
+                              : currentIds.filter((id) => id !== s.userId);
+                            setAsnMembersCsv(next.join(', '));
+                          }}
+                        />
+                        <span>
+                          {s.fullName} ({s.role})
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
             <div className="grid gap-2 sm:grid-cols-3">
               <input
                 type="text"

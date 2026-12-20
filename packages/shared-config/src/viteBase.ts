@@ -26,18 +26,32 @@ export function createPortalViteConfig(opts: PortalViteOptions): UserConfig {
           theme_color: opts.themeColor ?? '#6257D9',
           background_color: '#F4F2FA',
           display: 'standalone',
-          start_url: '/'
+          start_url: '/',
+          icons: [
+            {
+              src: '/icons/icon-192.png',
+              sizes: '192x192',
+              type: 'image/png',
+              purpose: 'any maskable'
+            },
+            {
+              src: '/icons/icon-512.png',
+              sizes: '512x512',
+              type: 'image/png',
+              purpose: 'any maskable'
+            }
+          ]
         },
         workbox: {
           cleanupOutdatedCaches: true,
           clientsClaim: true,
           skipWaiting: true,
-          globPatterns: ['**/*.{js,css,html,svg,json,woff2}'],
+          globPatterns: ['**/*.{js,css,html,png,svg,json,woff2}'],
           navigateFallbackDenylist: [/^\/api\//],
           runtimeCaching: [
             {
               urlPattern:
-                /^\/api\/v1\/(auth|citizens|coordinator|admin|incidents|resources|inventory|teams|assignments|notifications|analytics)\//i,
+                /^\/api\/v1\/(auth|citizens|volunteers|coordinator|admin|incidents|resources|inventory|teams|assignments|notifications|analytics)\//i,
               handler: 'NetworkOnly'
             },
             {

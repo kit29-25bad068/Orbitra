@@ -304,5 +304,21 @@ export function createCitizensRouter(deps: CitizensRouterDeps): Router {
     }
   );
 
+  router.get(
+    '/me/distress-requests/:requestId',
+    authorize(guardDeps, { allowedRoles: ['CITIZEN'] }),
+    async (req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      const parsedId = UuidSchema.safeParse(req.params['requestId']);
+      if (!parsedId.success) throw AppError.badRequest('requestId must be a valid UUID.');
+      const detail = await deps.citizensRepo.getCitizenDistressStatus(
+        req.authPrincipal!.userId,
+        parsedId.data
+      );
+      if (!detail) throw AppError.notFound('Emergency report not found for this Citizen account.');
+      res.status(200).json(detail);
+    }
+  );
+
   return router;
 }

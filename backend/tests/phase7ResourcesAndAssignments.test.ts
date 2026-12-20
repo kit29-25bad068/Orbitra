@@ -1453,6 +1453,7 @@ describe('Phase 7 Prioritization, Resources, Inventory, Assignments & RDM-03 Off
 
     expect(typeof resRepo.recordInventoryMovement).toBe('function');
     expect(typeof asnRepo.submitFieldUpdate).toBe('function');
+    expect(typeof asnRepo.listEligibleDispatchStaff).toBe('function');
     expect(typeof incRepo.overridePriority).toBe('function');
 
     const resList = await resRepo.listResources({
@@ -1461,6 +1462,8 @@ describe('Phase 7 Prioritization, Resources, Inventory, Assignments & RDM-03 Off
       limit: 10
     });
     expect(resList.items).toEqual([]);
+    const staffList = await asnRepo.listEligibleDispatchStaff({ regionIds: [TN_REGION_ID] });
+    expect(staffList).toEqual([]);
     const asnList = await asnRepo.listActiveAssignmentsForResponder({
       userId: RESPONDER_1_ID,
       limit: 10

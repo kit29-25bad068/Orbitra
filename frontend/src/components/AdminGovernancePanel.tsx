@@ -10,6 +10,7 @@ import {
   type DlqJobSummary,
   type PrimaryRole,
   type RegionAssignmentItem,
+  type RegionSummary,
   type SimulationPurgeResponse,
   type SystemConfigResponse
 } from '@orbitra/shared';
@@ -34,15 +35,18 @@ export function AdminGovernancePanel({ selectedRegionId }: AdminGovernancePanelP
   const [recoveryMethod, setRecoveryMethod] = useState('IN_PERSON_OR_HELPDESK');
   const [recoveryNotes, setRecoveryNotes] = useState('');
   const [assignments, setAssignments] = useState<RegionAssignmentItem[]>([]);
+  const [regions, setRegions] = useState<RegionSummary[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [dlqJobs, setDlqJobs] = useState<DlqJobSummary[]>([]);
   const [sysConfig, setSysConfig] = useState<SystemConfigResponse | null>(null);
   const [purgePreview, setPurgePreview] = useState<SimulationPurgeResponse | null>(null);
 
   const [newEmail, setNewEmail] = useState('');
+  const [newPhone, setNewPhone] = useState('');
   const [newFullName, setNewFullName] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [newRole, setNewRole] = useState<PrimaryRole>('COORDINATOR');
+  const [userSearch, setUserSearch] = useState('');
 
   const [assignUserId, setAssignUserId] = useState('');
   const [assignRegionId, setAssignRegionId] = useState(selectedRegionId);
@@ -81,8 +85,12 @@ export function AdminGovernancePanel({ selectedRegionId }: AdminGovernancePanelP
         setRecoveryRequests(recRes.items ?? []);
       }
       if (canManageRegions) {
-        const rRes = await apiRequest<{ items: RegionAssignmentItem[] }>('/admin/regions/assignments');
+        const [rRes, regRes] = await Promise.all([
+          apiRequest<{ items: RegionAssignmentItem[] }>('/admin/regions/assignments'),
+          apiRequest<{ items: RegionSummary[] }>('/regions').catch(() => ({ items: [] as RegionSummary[] }))
+        ]);
         setAssignments(rRes.items ?? []);
+        setRegions(regRes.items ?? []);
       }
       if (canReadAudit) {
         const aRes = await apiRequest<{ items: AuditLogItem[] }>('/admin/audit-logs?limit=25');
@@ -121,7 +129,8 @@ export function AdminGovernancePanel({ selectedRegionId }: AdminGovernancePanelP
         method: 'POST',
         csrfToken: session.csrfToken,
         body: {
-          email: newEmail.trim(),
+          ...(newEmail.trim() ? { email: newEmail.trim() } : {}),
+          ...(newPhone.trim() ? { phone: newPhone.trim() } : {}),
           fullName: newFullName.trim(),
           password: newPassword,
           role: newRole,
@@ -129,9 +138,10 @@ export function AdminGovernancePanel({ selectedRegionId }: AdminGovernancePanelP
         }
       });
       setActionMsg(
-        `Provisioned ${res.user.fullName} (${res.user.role}, sessionCreated=${String(res.sessionCreated)}).`
+        `Provisioned ${res.user.fullName} (${res.user.role}, UUID: ${res.user.id}, sessionCreated=${String(res.sessionCreated)}).`
       );
       setNewEmail('');
+      setNewPhone('');
       setNewFullName('');
       setNewPassword('');
       await loadGovernance();
@@ -285,14 +295,21 @@ export function AdminGovernancePanel({ selectedRegionId }: AdminGovernancePanelP
           <h3 className="text-sm font-bold text-slate-900">
             {t('admin.usersHeading')} ({users.length})
           </h3>
-          <form onSubmit={(e) => void handleCreateUser(e)} className="grid gap-2 sm:grid-cols-4">
+          <form onSubmit={(e) => void handleCreateUser(e)} className="grid gap-2 sm:grid-cols-5">
             <input
               type="email"
               value={newEmail}
               onChange={(e) => setNewEmail(e.target.value)}
               placeholder="Staff / coordinator email"
               className="min-h-[38px] rounded border border-slate-300 px-2"
-              required
+              required={!newPhone.trim()}
+            />
+            <input
+              type="tel"
+              value={newPhone}
+              onChange={(e) => setNewPhone(e.target.value)}
+              placeholder="Phone (optional)"
+              className="min-h-[38px] rounded border border-slate-300 px-2"
             />
             <input
               type="text"
@@ -323,19 +340,51 @@ export function AdminGovernancePanel({ selectedRegionId }: AdminGovernancePanelP
                 </option>
               ))}
             </select>
-            <div className="sm:col-span-4">
+            <div className="sm:col-span-5">
               <Button type="submit" disabled={busy}>
                 Provision User (No Auto-Session)
               </Button>
             </div>
           </form>
-          <ul className="space-y-1">
-            {users.slice(0, 10).map((u) => (
+          <input
+            type="search"
+            value={userSearch}
+            onChange={(e) => setUserSearch(e.target.value)}
+            placeholder="Filter users by name, email, role, or UUID..."
+            className="min-h-[36px] w-full rounded border border-slate-300 px-2.5 text-xs"
+          />
+          <ul className="max-h-72 space-y-1.5 overflow-y-auto">
+            {users
+              .filter((u) => {
+                const q = userSearch.trim().toLowerCase();
+                if (!q) return true;
+                return (
+                  u.fullName.toLowerCase().includes(q) ||
+                  (u.email ?? '').toLowerCase().includes(q) ||
+                  (u.phone ?? '').toLowerCase().includes(q) ||
+                  u.role.toLowerCase().includes(q) ||
+                  u.id.toLowerCase().includes(q)
+                );
+              })
+              .map((u) => (
               <li key={u.id} className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 p-2">
-                <span>
-                  <span className="font-semibold">{u.fullName}</span> ({u.role}) • {u.email ?? u.phone}
-                </span>
-                <div className="flex items-center gap-2">
+                <div>
+                  <span>
+                    <span className="font-semibold">{u.fullName}</span> ({u.role}) • {u.email ?? u.phone}
+                  </span>
+                  <div className="font-mono text-[11px] text-slate-500">UUID: {u.id}</div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {canManageRegions ? (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      disabled={busy}
+                      onClick={() => setAssignUserId(u.id)}
+                    >
+                      Use for Region
+                    </Button>
+                  ) : null}
                   <StatusBadge variant={u.accountStatus === 'ACTIVE' ? 'OK' : 'LOCAL_ONLY'} label={u.accountStatus} />
                   <Button variant="secondary" disabled={busy} onClick={() => void handleToggleUserStatus(u)}>
                     {u.accountStatus === 'ACTIVE' ? 'Suspend' : 'Reactivate'}
@@ -403,6 +452,40 @@ export function AdminGovernancePanel({ selectedRegionId }: AdminGovernancePanelP
       {canManageRegions ? (
         <form onSubmit={(e) => void handleAssignRegion(e)} className="space-y-2 border-t border-slate-100 pt-3 text-xs">
           <h3 className="text-sm font-bold text-slate-900">Regional Scope Assignments ({assignments.length})</h3>
+          {users.length > 0 || regions.length > 0 ? (
+            <div className="grid gap-2 sm:grid-cols-2">
+              {users.length > 0 ? (
+                <select
+                  aria-label="Select User for Region Assignment"
+                  value={users.some((u) => u.id === assignUserId) ? assignUserId : ''}
+                  onChange={(e) => setAssignUserId(e.target.value)}
+                  className="min-h-[38px] rounded border border-slate-300 bg-white px-2"
+                >
+                  <option value="">-- Pick User by Name (Optional) --</option>
+                  {users.map((u) => (
+                    <option key={u.id} value={u.id}>
+                      {u.fullName} ({u.role})
+                    </option>
+                  ))}
+                </select>
+              ) : null}
+              {regions.length > 0 ? (
+                <select
+                  aria-label="Select Region for Assignment"
+                  value={regions.some((r) => r.id === assignRegionId) ? assignRegionId : ''}
+                  onChange={(e) => setAssignRegionId(e.target.value)}
+                  className="min-h-[38px] rounded border border-slate-300 bg-white px-2"
+                >
+                  <option value="">-- Pick Region by Name --</option>
+                  {regions.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.nameEn} ({r.code})
+                    </option>
+                  ))}
+                </select>
+              ) : null}
+            </div>
+          ) : null}
           <div className="grid gap-2 sm:grid-cols-3">
             <input
               type="text"
@@ -439,59 +522,6 @@ export function AdminGovernancePanel({ selectedRegionId }: AdminGovernancePanelP
               </li>
             ))}
           </ul>
-
-          <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
-            <h4 className="font-bold text-slate-900">
-              Admin-Assisted Citizen Account Recovery ({recoveryRequests.length})
-            </h4>
-            <div className="grid gap-2 sm:grid-cols-2">
-              <input
-                type="text"
-                value={recoveryMethod}
-                onChange={(e) => setRecoveryMethod(e.target.value)}
-                placeholder="Verification method (e.g., IN_PERSON_ID_CHECK)"
-                className="min-h-[36px] rounded border border-slate-300 bg-white px-2"
-              />
-              <input
-                type="text"
-                value={recoveryNotes}
-                onChange={(e) => setRecoveryNotes(e.target.value)}
-                placeholder="Verification notes (required before issuing token)"
-                className="min-h-[36px] rounded border border-slate-300 bg-white px-2"
-              />
-            </div>
-            {issuedRecovery ? (
-              <div className="rounded border border-emerald-300 bg-emerald-50 p-2 font-mono text-[11px] text-emerald-950">
-                Token for {issuedRecovery.userId}: <strong>{issuedRecovery.recoveryToken}</strong> (expires{' '}
-                {new Date(issuedRecovery.expiresAt).toLocaleString()})
-              </div>
-            ) : null}
-            {recoveryRequests.length === 0 ? (
-              <p className="text-slate-600">No citizen recovery requests logged.</p>
-            ) : (
-              <ul className="space-y-1">
-                {recoveryRequests.map((reqItem) => (
-                  <li
-                    key={reqItem.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 bg-white p-2"
-                  >
-                    <span>
-                      <strong>{reqItem.fullName}</strong> ({reqItem.phone ?? reqItem.email ?? reqItem.userId}) •{' '}
-                      {reqItem.status}
-                    </span>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      disabled={busy}
-                      onClick={() => void handleIssueRecoveryToken(reqItem.userId)}
-                    >
-                      Issue Single-Use Token
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
         </div>
       ) : null}
 

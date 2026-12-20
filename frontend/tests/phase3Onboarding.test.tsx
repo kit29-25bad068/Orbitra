@@ -213,6 +213,26 @@ describe('@orbitra/frontend Phase 3 Auth, Regions, and Volunteer Onboarding UI',
           )
         );
       }
+      if (url.endsWith('/coordinator/volunteers') && method === 'GET') {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              items: [
+                {
+                  userId: VOLUNTEER_ID,
+                  fullName: 'Arjun Volunteer',
+                  regionId: TN_REGION_ID,
+                  verificationStatus: 'PENDING_VERIFICATION',
+                  availabilityStatus: 'AVAILABLE',
+                  skills: ['FIRST_AID'],
+                  createdAt: '2026-11-28T09:00:00.000Z'
+                }
+              ]
+            }),
+            { status: 200 }
+          )
+        );
+      }
       if (url.includes(`/coordinator/volunteers/${VOLUNTEER_ID}/verify`) && method === 'POST') {
         return Promise.resolve(
           new Response(
@@ -240,11 +260,11 @@ describe('@orbitra/frontend Phase 3 Auth, Regions, and Volunteer Onboarding UI',
 
     await waitFor(() => {
       expect(screen.getByText('Regional Volunteer Verification')).toBeInTheDocument();
+      expect(screen.getByText(/Regional Volunteer Applications \(1\)/i)).toBeInTheDocument();
     });
 
-    fireEvent.change(screen.getByLabelText('Volunteer User UUID'), {
-      target: { value: VOLUNTEER_ID }
-    });
+    fireEvent.click(screen.getByRole('button', { name: 'Select Volunteer' }));
+    expect(screen.getByLabelText('Volunteer User UUID')).toHaveValue(VOLUNTEER_ID);
     fireEvent.change(screen.getByLabelText('Review Notes'), {
       target: { value: 'Verified certification' }
     });
@@ -252,6 +272,52 @@ describe('@orbitra/frontend Phase 3 Auth, Regions, and Volunteer Onboarding UI',
 
     await waitFor(() => {
       expect(screen.getByText(/Arjun Volunteer: VERIFIED/i)).toBeInTheDocument();
+    });
+  });
+
+  it('shows inline validation feedback when Volunteer password is shorter than 10 characters', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      if (url.includes('/regions')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              items: [
+                {
+                  id: TN_REGION_ID,
+                  code: 'TN',
+                  nameEn: 'Tamil Nadu',
+                  nameTranslations: { en: 'Tamil Nadu' },
+                  isActive: true
+                }
+              ]
+            }),
+            { status: 200 }
+          )
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify({}), { status: 401 }));
+    });
+
+    window.location.hash = '#/staff';
+    render(
+      <I18nProvider initialLocale="en">
+        <App />
+      </I18nProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getAllByLabelText(/Password/).length).toBeGreaterThanOrEqual(2);
+    });
+
+    fireEvent.change(screen.getByLabelText('Full Name'), { target: { value: 'Meena V' } });
+    fireEvent.change(screen.getByLabelText('Phone Number'), { target: { value: '9876543210' } });
+    const passwordInputs = screen.getAllByLabelText(/Password/);
+    fireEvent.change(passwordInputs[1]!, { target: { value: 'short123' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Submit Volunteer Application' }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Password must be at least 10 characters long\./i)).toBeInTheDocument();
     });
   });
 });

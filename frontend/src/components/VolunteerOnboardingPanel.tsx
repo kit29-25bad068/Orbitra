@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  VolunteerRegisterRequestSchema,
+  type CoordinatorVolunteerItem,
   type RegionSummary,
   type VolunteerOpportunityItem,
   type VolunteerProfileResponse
@@ -32,6 +34,7 @@ export function VolunteerOnboardingPanel({
   const [skillsText, setSkillsText] = useState('FIRST_AID');
   const [registeredProfile, setRegisteredProfile] = useState<VolunteerProfileResponse | null>(null);
   const [regError, setRegError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
 
   // Logged-in Volunteer profile & opportunities
   const [myProfile, setMyProfile] = useState<VolunteerProfileResponse | null>(null);
@@ -39,6 +42,8 @@ export function VolunteerOnboardingPanel({
   const [volError, setVolError] = useState<string | null>(null);
 
   // Coordinator verification state
+  const [volunteers, setVolunteers] = useState<CoordinatorVolunteerItem[]>([]);
+  const [loadingVolunteers, setLoadingVolunteers] = useState(false);
   const [targetUserId, setTargetUserId] = useState('');
   const [reviewNotes, setReviewNotes] = useState('');
   const [verifyResult, setVerifyResult] = useState<VolunteerProfileResponse | null>(null);
@@ -77,32 +82,79 @@ export function VolunteerOnboardingPanel({
     void loadVolunteerSelf();
   }, [loadVolunteerSelf]);
 
+  const loadCoordinatorVolunteers = useCallback(async () => {
+    if (!session || (session.role !== 'COORDINATOR' && session.role !== 'ADMINISTRATOR')) {
+      setVolunteers([]);
+      return;
+    }
+    setLoadingVolunteers(true);
+    try {
+      const res = await apiRequest<{ items?: CoordinatorVolunteerItem[] }>('/coordinator/volunteers');
+      setVolunteers(res.items ?? []);
+    } catch {
+      setVolunteers([]);
+    } finally {
+      setLoadingVolunteers(false);
+    }
+  }, [session]);
+
+  useEffect(() => {
+    void loadCoordinatorVolunteers();
+  }, [loadCoordinatorVolunteers]);
+
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     setRegError(null);
     setRegisteredProfile(null);
+    const activeRegionId = regionId || defaultRegionId;
+    if (!activeRegionId) {
+      setRegError('Operational region is still loading or unavailable. Select a region and retry.');
+      return;
+    }
     const skills = skillsText
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean);
+    const candidatePayload = {
+      fullName: fullName.trim(),
+      phone: phone.trim(),
+      ...(email.trim() ? { email: email.trim() } : {}),
+      password,
+      regionId: activeRegionId,
+      skills: skills.length > 0 ? skills : ['GENERAL_SUPPORT']
+    };
+    const parsed = VolunteerRegisterRequestSchema.safeParse(candidatePayload);
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0];
+      const field = firstIssue?.path.join('.') || 'form';
+      if (field === 'password') {
+        setRegError('Password must be at least 10 characters long.');
+      } else if (field === 'phone') {
+        setRegError('Phone number must be at least 8 digits.');
+      } else {
+        setRegError(firstIssue?.message ?? 'Please fill in all required volunteer details.');
+      }
+      return;
+    }
+
+    setSubmitting(true);
     try {
       const profile = await apiRequest<VolunteerProfileResponse>('/volunteers/register', {
         method: 'POST',
-        body: {
-          fullName: fullName.trim(),
-          phone: phone.trim(),
-          ...(email.trim() ? { email: email.trim() } : {}),
-          password,
-          regionId: regionId || defaultRegionId,
-          skills: skills.length > 0 ? skills : ['GENERAL_SUPPORT']
-        }
+        body: parsed.data
       });
       setRegisteredProfile(profile);
       setPassword('');
     } catch (err) {
       setRegError(
-        err instanceof ApiRequestError ? `${err.code}: ${err.message}` : 'Registration failed.'
+        err instanceof ApiRequestError
+          ? `${err.code}: ${err.message}`
+          : err instanceof Error
+            ? err.message
+            : 'Registration failed.'
       );
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -138,6 +190,7 @@ export function VolunteerOnboardingPanel({
         }
       );
       setVerifyResult(res);
+      await loadCoordinatorVolunteers();
     } catch (err) {
       setVerifyError(
         err instanceof ApiRequestError ? `${err.code}: ${err.message}` : 'Verification failed.'
@@ -155,7 +208,7 @@ export function VolunteerOnboardingPanel({
           <h2 id="volunteer-heading" className="text-lg font-bold text-slate-900">
             {t('volunteer.registerHeading')}
           </h2>
-          <form onSubmit={(e) => void handleRegister(e)} className="mt-4 grid gap-3 sm:grid-cols-2">
+          <form noValidate onSubmit={(e) => void handleRegister(e)} className="mt-4 grid gap-3 sm:grid-cols-2">
             <label className="text-sm font-medium text-slate-800">
               {t('volunteer.fullNameLabel')}
               <input
@@ -195,6 +248,7 @@ export function VolunteerOnboardingPanel({
                 minLength={10}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
+                placeholder="At least 10 characters"
                 className="mt-1 block min-h-[44px] w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </label>
@@ -225,7 +279,9 @@ export function VolunteerOnboardingPanel({
               />
             </label>
             <div className="sm:col-span-2">
-              <Button type="submit">{t('volunteer.registerAction')}</Button>
+              <Button type="submit" disabled={submitting}>
+                {submitting ? 'Submitting Application...' : t('volunteer.registerAction')}
+              </Button>
             </div>
           </form>
 
@@ -322,9 +378,56 @@ export function VolunteerOnboardingPanel({
 
       {(session?.role === 'COORDINATOR' || session?.role === 'ADMINISTRATOR') && (
         <div className="space-y-4">
-          <h2 id="volunteer-heading" className="text-lg font-bold text-slate-900">
-            {t('coordinator.verifyHeading')}
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 id="volunteer-heading" className="text-lg font-bold text-slate-900">
+              {t('coordinator.verifyHeading')}
+            </h2>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={loadingVolunteers}
+              onClick={() => void loadCoordinatorVolunteers()}
+            >
+              {loadingVolunteers ? 'Loading...' : 'Refresh Volunteers'}
+            </Button>
+          </div>
+
+          {volunteers.length > 0 ? (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
+              <p className="text-xs font-bold text-slate-800">
+                Regional Volunteer Applications ({volunteers.length})
+              </p>
+              <ul className="max-h-56 space-y-1.5 overflow-y-auto text-xs">
+                {volunteers.map((v) => (
+                  <li
+                    key={v.userId}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 bg-white p-2"
+                  >
+                    <div>
+                      <span className="font-semibold text-slate-900">{v.fullName}</span> •{' '}
+                      <StatusBadge
+                        variant={v.verificationStatus === 'VERIFIED' ? 'OK' : 'DEGRADED'}
+                        label={v.verificationStatus}
+                      />{' '}
+                      <span className="text-slate-600">• Skills: {v.skills.join(', ') || 'None'}</span>
+                      <div className="mt-0.5 font-mono text-[11px] text-slate-500">{v.userId}</div>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      onClick={() => setTargetUserId(v.userId)}
+                    >
+                      Select Volunteer
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : (
+            <p className="text-xs text-slate-600">
+              No volunteer applications found in your assigned region(s) yet.
+            </p>
+          )}
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="text-sm font-medium text-slate-800">
               Volunteer User UUID

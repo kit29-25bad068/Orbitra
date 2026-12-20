@@ -1,4 +1,5 @@
 import type {
+  CoordinatorVolunteerItem,
   PrimaryRole,
   VolunteerAvailabilityStatus,
   VolunteerOpportunityItem,
@@ -69,6 +70,10 @@ export interface AuthRepository {
     availabilityStatus?: VolunteerAvailabilityStatus | undefined;
   }): Promise<VolunteerProfileResponse | null>;
   listVerifiedVolunteerOpportunities(regionIds: readonly string[]): Promise<VolunteerOpportunityItem[]>;
+  listVolunteersForCoordinator(input: {
+    regionIds: readonly string[];
+    isGlobalAdmin?: boolean;
+  }): Promise<CoordinatorVolunteerItem[]>;
   getVolunteerRegionId(userId: string): Promise<string | null>;
   verifyVolunteerLifecycle(input: {
     targetUserId: string;

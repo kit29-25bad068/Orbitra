@@ -1,4 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
 import { StatusBadge } from '../components/StatusBadge.js';
 
 export type MapLayerType = 'INCIDENT' | 'DISTRESS' | 'SHELTER' | 'RESOURCE' | 'ALERT';
@@ -61,6 +63,11 @@ export function OperationsMap({
   );
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [zoom, setZoom] = useState<number>(1);
+  const [viewMode, setViewMode] = useState<'STREET' | 'PLOT'>('STREET');
+  const [leafletFailed, setLeafletFailed] = useState(false);
+  const leafletElRef = useRef<HTMLDivElement | null>(null);
+  const leafletMapRef = useRef<L.Map | null>(null);
+  const leafletLayerGroupRef = useRef<L.LayerGroup | null>(null);
 
   const visibleMarkers = useMemo(
     () =>
@@ -94,6 +101,75 @@ export function OperationsMap({
   }, [visibleMarkers, zoom]);
 
   const selectedMarker = visibleMarkers.find((m) => m.id === selectedId) ?? visibleMarkers[0] ?? null;
+  const useStreetMap = viewMode === 'STREET' && !leafletFailed;
+
+  useEffect(() => {
+    const el = leafletElRef.current;
+    if (!useStreetMap || !el || visibleMarkers.length === 0) {
+      if (leafletMapRef.current) {
+        leafletMapRef.current.remove();
+        leafletMapRef.current = null;
+        leafletLayerGroupRef.current = null;
+      }
+      return;
+    }
+
+    try {
+      if (!leafletMapRef.current) {
+        const map = L.map(el, {
+          center: [11.1271, 78.6569],
+          zoom: 7,
+          zoomControl: false
+        });
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          attribution: '&copy; OpenStreetMap contributors',
+          maxZoom: 19
+        }).addTo(map);
+        leafletLayerGroupRef.current = L.layerGroup().addTo(map);
+        leafletMapRef.current = map;
+        setTimeout(() => map.invalidateSize(), 120);
+      }
+
+      const map = leafletMapRef.current;
+      const group = leafletLayerGroupRef.current;
+      if (!map || !group) return;
+      group.clearLayers();
+
+      for (const marker of visibleMarkers) {
+        const meta = LAYER_META[marker.layer];
+        const isSelected = selectedMarker?.id === marker.id;
+        const icon = L.divIcon({
+          className: 'orbitra-ops-marker',
+          html: `<span style="display:inline-flex;align-items:center;justify-content:center;width:${isSelected ? 22 : 16}px;height:${isSelected ? 22 : 16}px;border-radius:9999px;background:${meta.color};border:2.5px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,0.45);"></span>`,
+          iconSize: [isSelected ? 22 : 16, isSelected ? 22 : 16],
+          iconAnchor: [isSelected ? 11 : 8, isSelected ? 11 : 8]
+        });
+        const lMarker = L.marker([marker.latitude, marker.longitude], { icon });
+        lMarker.on('click', () => setSelectedId(marker.id));
+        lMarker.bindTooltip(`${marker.title} (${meta.label})`);
+        lMarker.addTo(group);
+      }
+
+      if (visibleMarkers.length === 1) {
+        map.setView([visibleMarkers[0]!.latitude, visibleMarkers[0]!.longitude], 13);
+      } else {
+        const latLngs = visibleMarkers.map((m) => [m.latitude, m.longitude] as [number, number]);
+        map.fitBounds(L.latLngBounds(latLngs), { padding: [28, 28], maxZoom: 14 });
+      }
+    } catch {
+      setLeafletFailed(true);
+    }
+  }, [useStreetMap, visibleMarkers, selectedMarker?.id]);
+
+  useEffect(() => {
+    return () => {
+      if (leafletMapRef.current) {
+        leafletMapRef.current.remove();
+        leafletMapRef.current = null;
+        leafletLayerGroupRef.current = null;
+      }
+    };
+  }, []);
 
   const toggleLayer = (layer: MapLayerType) => {
     setActiveLayers((prev) => {
@@ -127,23 +203,51 @@ export function OperationsMap({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {!leafletFailed ? (
+            <button
+              type="button"
+              onClick={() => setViewMode((m) => (m === 'STREET' ? 'PLOT' : 'STREET'))}
+              className="min-h-[36px] rounded-lg border border-[#EAE8F1] bg-[#F4F2FA] px-2.5 py-1 text-xs font-semibold text-[#6257D9] hover:bg-[#EAE8F1]"
+            >
+              {useStreetMap ? 'Coordinate Plot' : 'Street Map'}
+            </button>
+          ) : null}
           <button
             type="button"
-            onClick={() => setZoom((z) => Math.min(4, Number((z + 0.5).toFixed(1))))}
+            onClick={() => {
+              if (useStreetMap && leafletMapRef.current) {
+                leafletMapRef.current.zoomIn();
+              } else {
+                setZoom((z) => Math.min(4, Number((z + 0.5).toFixed(1))));
+              }
+            }}
             className="min-h-[36px] rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 hover:bg-slate-100"
           >
             Zoom +
           </button>
           <button
             type="button"
-            onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.5).toFixed(1))))}
+            onClick={() => {
+              if (useStreetMap && leafletMapRef.current) {
+                leafletMapRef.current.zoomOut();
+              } else {
+                setZoom((z) => Math.max(0.5, Number((z - 0.5).toFixed(1))));
+              }
+            }}
             className="min-h-[36px] rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 hover:bg-slate-100"
           >
             Zoom −
           </button>
           <button
             type="button"
-            onClick={() => setZoom(1)}
+            onClick={() => {
+              if (useStreetMap && leafletMapRef.current && visibleMarkers.length > 0) {
+                const latLngs = visibleMarkers.map((m) => [m.latitude, m.longitude] as [number, number]);
+                leafletMapRef.current.fitBounds(L.latLngBounds(latLngs), { padding: [28, 28], maxZoom: 14 });
+              } else {
+                setZoom(1);
+              }
+            }}
             className="min-h-[36px] rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-800 hover:bg-slate-100"
           >
             Reset
@@ -180,12 +284,19 @@ export function OperationsMap({
       </div>
 
       <div className="grid gap-4 lg:grid-cols-3">
-        {/* Coordinate Canvas */}
+        {/* Coordinate Canvas / Street Map */}
         <div className="overflow-hidden rounded-xl border border-slate-200 bg-slate-950 lg:col-span-2">
           {visibleMarkers.length === 0 ? (
             <div className="flex h-72 items-center justify-center p-6 text-center text-sm text-slate-300">
               {emptyMessage}
             </div>
+          ) : useStreetMap ? (
+            <div
+              ref={leafletElRef}
+              role="img"
+              aria-label={title}
+              className="h-72 w-full bg-slate-100 z-0"
+            />
           ) : (
             <svg
               viewBox="0 0 600 320"

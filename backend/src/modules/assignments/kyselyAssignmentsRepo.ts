@@ -5,6 +5,7 @@ import {
   type AssignmentHouseholdTarget,
   type AssignmentPreservedConflictNote,
   type AssignmentSummary,
+  type DispatchEligibleStaffItem,
   type FieldUpdateResponse
 } from '@orbitra/shared';
 import type { Phase2Database } from '../../db/types.js';
@@ -147,6 +148,60 @@ async function validateEligibleMembers(
 
 export function createKyselyAssignmentsRepo(db: Kysely<Phase2Database>): AssignmentsRepository {
   return {
+    async listEligibleDispatchStaff({ regionIds, isGlobalAdmin = false }): Promise<DispatchEligibleStaffItem[]> {
+      if (!isGlobalAdmin && regionIds.length === 0) return [];
+      let query = db
+        .selectFrom('users as u')
+        .innerJoin('user_roles as ur', 'ur.user_id', 'u.id')
+        .innerJoin('roles as r', 'r.id', 'ur.role_id')
+        .innerJoin('user_region_assignments as ura', (join) =>
+          join.onRef('ura.user_id', '=', 'u.id').on('ura.revoked_at', 'is', null)
+        )
+        .leftJoin('volunteer_profiles as vp', 'vp.user_id', 'u.id')
+        .select([
+          'u.id as userId',
+          'u.full_name as fullName',
+          'r.code as roleCode',
+          'vp.verification_status as verificationStatus',
+          'vp.availability_status as availabilityStatus',
+          'ura.region_id as regionId'
+        ])
+        .where('u.account_status', '=', 'ACTIVE')
+        .where((eb) =>
+          eb.or([
+            eb('r.code', '=', 'FIELD_RESPONDER'),
+            eb.and([eb('r.code', '=', 'VOLUNTEER'), eb('vp.verification_status', '=', 'VERIFIED')])
+          ])
+        )
+        .orderBy('u.full_name', 'asc');
+
+      if (!isGlobalAdmin) {
+        query = query.where('ura.region_id', 'in', [...regionIds]);
+      }
+
+      const rows = await query.execute();
+      const byUser = new Map<string, DispatchEligibleStaffItem>();
+      for (const r of rows) {
+        const role = r.roleCode as 'FIELD_RESPONDER' | 'VOLUNTEER';
+        const existing = byUser.get(r.userId);
+        if (existing) {
+          if (!existing.regionIds.includes(r.regionId)) {
+            existing.regionIds.push(r.regionId);
+          }
+        } else {
+          byUser.set(r.userId, {
+            userId: r.userId,
+            fullName: r.fullName,
+            role,
+            verificationStatus: r.verificationStatus ?? null,
+            availabilityStatus: r.availabilityStatus ?? null,
+            regionIds: [r.regionId]
+          });
+        }
+      }
+      return Array.from(byUser.values());
+    },
+
     async listAssignmentsForCoordinator({ regionIds, includeSimulated, cursor, limit }) {
       if (regionIds.length === 0) {
         return { items: [], nextCursor: null, hasMore: false };

@@ -479,3 +479,13 @@ export const PHASE7_RESOURCE_CATEGORIES = [
     labelEn: 'Household Sanitation & Hygiene Kit'
   }
 ] as const;
+
+export const DispatchEligibleStaffItemSchema = z.object({
+  userId: z.string().uuid(),
+  fullName: z.string().min(1),
+  role: z.enum(['FIELD_RESPONDER', 'VOLUNTEER']),
+  verificationStatus: z.string().nullable(),
+  availabilityStatus: z.string().nullable(),
+  regionIds: z.array(z.string().uuid())
+});
+export type DispatchEligibleStaffItem = z.infer<typeof DispatchEligibleStaffItemSchema>;

@@ -7,6 +7,7 @@ import {
 import { useAuth } from '@orbitra/authentication';
 import {
   AccountRecoveryPage,
+  Button,
   CitizenDashboard,
   CitizenEntryGatewayPage,
   CitizenHomePage,
@@ -67,6 +68,7 @@ export function App() {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthError, setHealthError] = useState<string | null>(null);
   const [loadingHealth, setLoadingHealth] = useState(false);
+  const [regionsError, setRegionsError] = useState<string | null>(null);
 
   const selectedRegion = regions.find((r) => r.id === selectedRegionId);
   const selectedRegionName = selectedRegion
@@ -123,22 +125,29 @@ export function App() {
     void checkReadiness();
   }, [checkReadiness]);
 
-  useEffect(() => {
-    if (regions.length > 0) return;
-    let cancelled = false;
-    const apiBase = import.meta.env.VITE_API_BASE_URL ?? '/api/v1';
-    void fetch(`${apiBase}/regions`)
-      .then((res) => (res.ok ? (res.json() as Promise<{ items?: RegionSummary[] }>) : null))
-      .then((data) => {
-        if (cancelled || !data?.items || data.items.length === 0) return;
+  const loadRegions = useCallback(async () => {
+    setRegionsError(null);
+    try {
+      const apiBase = import.meta.env.VITE_API_BASE_URL ?? '/api/v1';
+      const res = await fetch(`${apiBase}/regions`);
+      if (!res.ok) {
+        setRegionsError('Regional directory temporarily unavailable (server may be waking up).');
+        return;
+      }
+      const data = (await res.json()) as { items?: RegionSummary[] };
+      if (data?.items && data.items.length > 0) {
         setRegions(data.items);
         setSelectedRegionId((prev) => prev || data.items![0]!.id);
-      })
-      .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
-  }, [regions.length]);
+      }
+    } catch {
+      setRegionsError('Unable to load operational regions. Retry once connected.');
+    }
+  }, []);
+
+  useEffect(() => {
+    if (regions.length > 0) return;
+    void loadRegions();
+  }, [regions.length, loadRegions]);
 
   const isCitizenAuthed = session?.role === 'CITIZEN';
   if (
@@ -202,6 +211,14 @@ export function App() {
       onLogout={() => void logout()}
       onNavigate={navigate}
     >
+      {regionsError && !selectedRegionId ? (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950">
+          <span>{regionsError}</span>
+          <Button type="button" variant="secondary" onClick={() => void loadRegions()}>
+            Retry Loading Regions
+          </Button>
+        </div>
+      ) : null}
       {(route === '/' || route === '/citizen-home') && (
         <CitizenHomePage
           selectedRegionId={selectedRegionId}

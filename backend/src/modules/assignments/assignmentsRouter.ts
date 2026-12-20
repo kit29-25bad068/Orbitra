@@ -172,6 +172,25 @@ export function createAssignmentsRouter(deps: AssignmentsRouterDeps): Router {
     }
   );
 
+  // GET /api/v1/assignments/eligible-staff (region-scoped active responders & VERIFIED volunteers)
+  router.get(
+    '/eligible-staff',
+    authorize(guardDeps, {
+      allowedRoles: ['COORDINATOR', 'ADMINISTRATOR'],
+      requiredPermissions: [PERMISSION_CODES.ASSIGNMENTS_DISPATCH],
+      allowGlobalAdmin: true
+    }),
+    async (req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      const principal = req.authPrincipal!;
+      const items = await deps.assignmentsRepo.listEligibleDispatchStaff({
+        regionIds: principal.regionIds,
+        isGlobalAdmin: principal.role === 'ADMINISTRATOR'
+      });
+      res.status(200).json({ items });
+    }
+  );
+
   // GET /api/v1/assignments/:assignmentId (OA-08 + DEF-02 + active-member PII revocation)
   router.get(
     '/:assignmentId',

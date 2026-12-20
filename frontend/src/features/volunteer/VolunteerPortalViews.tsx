@@ -313,6 +313,15 @@ export function VolunteerTasksAndNotificationsView({
   if (mode === 'notifications') {
     return <NotificationsPanel />;
   }
+  if (session?.role === 'COORDINATOR') {
+    return (
+      <AlertBanner
+        tone="info"
+        title="Coordinator Preview Notice"
+        description="Field task execution is restricted to assigned FIELD_RESPONDER or VERIFIED VOLUNTEER accounts. Use the Coordinator Portal to dispatch tasks."
+      />
+    );
+  }
   if (!session || session.volunteerVerificationStatus !== 'VERIFIED') {
     return (
       <AlertBanner

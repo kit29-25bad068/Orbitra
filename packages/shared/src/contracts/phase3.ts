@@ -75,6 +75,17 @@ export const VolunteerProfileResponseSchema = z.object({
 });
 export type VolunteerProfileResponse = z.infer<typeof VolunteerProfileResponseSchema>;
 
+export const CoordinatorVolunteerItemSchema = z.object({
+  userId: z.string().uuid(),
+  fullName: z.string().min(1),
+  regionId: z.string().uuid(),
+  verificationStatus: VolunteerVerificationStatusSchema,
+  availabilityStatus: VolunteerAvailabilityStatusSchema,
+  skills: z.array(z.string()).max(20),
+  createdAt: z.string().datetime()
+});
+export type CoordinatorVolunteerItem = z.infer<typeof CoordinatorVolunteerItemSchema>;
+
 // Strict schema ensures volunteer cannot self-modify verificationStatus (DEC-10)
 export const VolunteerPatchRequestSchema = z.strictObject({
   skills: z.array(z.string().trim().min(1).max(60)).min(1).max(20).optional(),

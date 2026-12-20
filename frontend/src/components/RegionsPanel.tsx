@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   RegionSummarySchema,
   type DistrictSummary,
@@ -36,6 +36,8 @@ export function RegionsPanel({
   const [newCode, setNewCode] = useState('');
   const [newNameEn, setNewNameEn] = useState('');
   const [adminMessage, setAdminMessage] = useState<string | null>(null);
+  const selectedRegionIdRef = useRef(selectedRegionId);
+  selectedRegionIdRef.current = selectedRegionId;
 
   const loadRegions = useCallback(async () => {
     setLoadingRegions(true);
@@ -46,7 +48,7 @@ export function RegionsPanel({
       if (parsed.success) {
         setRegions(parsed.data.items);
         onRegionsLoaded?.(parsed.data.items);
-        if (!selectedRegionId && parsed.data.items[0]) {
+        if (!selectedRegionIdRef.current && parsed.data.items[0]) {
           onSelectRegion(parsed.data.items[0].id);
         }
       } else {
@@ -67,7 +69,7 @@ export function RegionsPanel({
     } finally {
       setLoadingRegions(false);
     }
-  }, [onRegionsLoaded, onSelectRegion, selectedRegionId]);
+  }, [onRegionsLoaded, onSelectRegion]);
 
   useEffect(() => {
     void loadRegions();
