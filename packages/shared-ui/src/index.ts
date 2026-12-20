@@ -8,6 +8,7 @@ export * from '../../../frontend/src/design-system/OperationsMap';
 export * from '../../../frontend/src/design-system/ModalDialog';
 export * from '../../../frontend/src/design-system/ConfirmDialog';
 export * from '../../../frontend/src/components/Button';
+export * from '../../../frontend/src/components/MapPinPicker';
 export * from '../../../frontend/src/components/StatusBadge';
 export * from '../../../frontend/src/components/AlertBanner';
 export * from '../../../frontend/src/components/OfflineHonestyBanner';

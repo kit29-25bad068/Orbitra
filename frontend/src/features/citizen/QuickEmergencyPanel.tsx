@@ -530,6 +530,7 @@ export function QuickEmergencyPanel({
           locationSource={locationSource}
           savedLocationId={savedLocationId}
           savedLocations={savedLocations}
+          isOnline={isOnline}
           onDistrictChange={setDistrictId}
           onLocalityChange={setLocalityId}
           onAddressChange={setAddressText}
@@ -539,6 +540,12 @@ export function QuickEmergencyPanel({
             setGpsCapturedAt(capturedIso);
             setSavedLocationId(null);
             setLocationSource('LIVE_GPS');
+          }}
+          onSelectMapPin={(pt) => {
+            setGpsLocation(pt);
+            setGpsCapturedAt(null);
+            setSavedLocationId(null);
+            setLocationSource('MANUAL');
           }}
           onSelectSavedLocation={(loc) => {
             setSavedLocationId(loc.id);

@@ -6,6 +6,7 @@ import type {
   LocalitySummary
 } from '@orbitra/shared';
 import { Button } from '../../components/Button.js';
+import { MapPinPicker } from '../../components/MapPinPicker.js';
 
 export interface CapturedGpsPoint {
   lat: number;
@@ -30,8 +31,10 @@ export interface EmergencyLocationPickerProps {
   onAddressChange: (value: string) => void;
   onLandmarkChange: (value: string) => void;
   onSelectLiveGps: (point: CapturedGpsPoint, capturedAtIso: string) => void;
+  onSelectMapPin?: (point: CapturedGpsPoint) => void;
   onSelectSavedLocation: (loc: CitizenSavedLocation) => void;
   onSwitchToManualLocation: () => void;
+  isOnline?: boolean;
 }
 
 const SOURCE_LABELS: Record<DistressLocationSource, string> = {
@@ -58,11 +61,15 @@ export function EmergencyLocationPicker({
   onAddressChange,
   onLandmarkChange,
   onSelectLiveGps,
+  onSelectMapPin,
   onSelectSavedLocation,
-  onSwitchToManualLocation
+  onSwitchToManualLocation,
+  isOnline
 }: EmergencyLocationPickerProps) {
   const [capturingGps, setCapturingGps] = useState(false);
   const [gpsFeedback, setGpsFeedback] = useState<string | null>(null);
+  const [showMapPicker, setShowMapPicker] = useState(false);
+  const selectedDistrictName = districts.find((d) => d.id === districtId)?.nameEn;
 
   const requestFreshGps = () => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
@@ -118,10 +125,38 @@ export function EmergencyLocationPicker({
             <span className="font-semibold text-[#6257D9]">{SOURCE_LABELS[locationSource]}</span>
           </p>
         </div>
-        <Button type="button" variant="primary" disabled={capturingGps} onClick={requestFreshGps}>
-          {capturingGps ? 'Capturing Fresh GPS...' : 'Capture Fresh GPS'}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          {onSelectMapPin ? (
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setShowMapPicker((prev) => !prev)}
+            >
+              {showMapPicker ? 'Hide Map' : 'Pin Location on Map'}
+            </Button>
+          ) : null}
+          <Button type="button" variant="primary" disabled={capturingGps} onClick={requestFreshGps}>
+            {capturingGps ? 'Capturing Fresh GPS...' : 'Capture Fresh GPS'}
+          </Button>
+        </div>
       </div>
+
+      {showMapPicker && onSelectMapPin ? (
+        <MapPinPicker
+          lat={gpsLocation?.lat ?? null}
+          lng={gpsLocation?.lng ?? null}
+          {...(isOnline !== undefined ? { isOnline } : {})}
+          {...(selectedDistrictName ? { districtNameHint: selectedDistrictName } : {})}
+          heightClassName="h-56"
+          ariaLabel="Pin emergency location on map"
+          onSelectPoint={(pickedLat, pickedLng) => {
+            onSelectMapPin({ lat: pickedLat, lng: pickedLng });
+            setGpsFeedback(
+              `Map pin selected at ${pickedLat.toFixed(5)}, ${pickedLng.toFixed(5)} (Manual pin — not live GPS).`
+            );
+          }}
+        />
+      ) : null}
 
       {gpsFeedback ? (
         <p
@@ -145,6 +180,11 @@ export function EmergencyLocationPicker({
             ? ` • Accuracy ±${gpsLocation.accuracyMeters}m`
             : ''}
           {' • '}Captured {new Date(gpsCapturedAt).toLocaleString()}
+        </div>
+      ) : locationSource === 'MANUAL' && gpsLocation ? (
+        <div className="rounded-lg border border-[#6257D9]/30 bg-[#6257D9]/5 px-3 py-2 text-xs text-[#25263A]">
+          <strong>Manual Map Pin Coordinates:</strong> {gpsLocation.lat.toFixed(5)},{' '}
+          {gpsLocation.lng.toFixed(5)} (Manually pinned — not live GPS)
         </div>
       ) : null}
 
@@ -231,7 +271,7 @@ export function EmergencyLocationPicker({
 
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="text-xs font-semibold text-[#25263A]">
-          Street / Building / Address {locationSource === 'LIVE_GPS' ? '(Optional with GPS)' : '*'}
+          Street / Building / Address {locationSource === 'LIVE_GPS' || gpsLocation ? '(Optional with GPS / Map Pin)' : '*'}
           <input
             type="text"
             value={addressText}

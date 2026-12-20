@@ -484,7 +484,46 @@ describe('Citizen Emergency Profile & Quick Emergency UI', () => {
       </I18nProvider>
     );
     expect(screen.queryByPlaceholderText('e.g., 13.0827')).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Pin saved location on map' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Jump map to Tamil Nadu district')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Hide Map' }));
+    expect(screen.queryByRole('region', { name: 'Pin saved location on map' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Pin on Map' }));
+    expect(screen.getByRole('region', { name: 'Pin saved location on map' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Use My Live Location' }));
     expect(screen.getByText(/Live GPS coordinates captured \(11\.0168, 76\.9558\)/i)).toBeInTheDocument();
+  });
+
+  it('toggles Pin Location on Map in QuickEmergencyPanel without confusing manual pin with LIVE_GPS', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = typeof input === 'string' ? input : String(input);
+      if (url.includes('/districts') && !url.includes('/localities')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              items: [{ id: TN_DISTRICT_ID, regionId: TN_REGION_ID, code: 'TN-CHN', nameEn: 'Chennai', isActive: true }]
+            }),
+            { status: 200 }
+          )
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
+    });
+
+    render(
+      <I18nProvider initialLocale="en">
+        <QuickEmergencyPanel
+          selectedRegionId={TN_REGION_ID}
+          isOnline={true}
+          session={null}
+          onUseTrackingCredentials={vi.fn()}
+        />
+      </I18nProvider>
+    );
+
+    expect(screen.queryByRole('region', { name: 'Pin emergency location on map' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Pin Location on Map' }));
+    expect(screen.getByRole('region', { name: 'Pin emergency location on map' })).toBeInTheDocument();
+    expect(screen.getByText(/MANUAL ENTRY/i)).toBeInTheDocument();
   });
 });

@@ -16,6 +16,7 @@ import { apiRequest, ApiRequestError } from '../../api/client.js';
 import { useAuth } from '../../auth/AuthContext.js';
 import { AlertBanner } from '../../components/AlertBanner.js';
 import { Button } from '../../components/Button.js';
+import { MapPinPicker } from '../../components/MapPinPicker.js';
 import { StatusBadge } from '../../components/StatusBadge.js';
 
 const RESIDENCE_LABELS: Record<CitizenResidenceType, string> = {
@@ -370,6 +371,8 @@ export function SavedLocationsManager({ session }: { session: SessionInfoRespons
   const [lat, setLat] = useState('');
   const [lng, setLng] = useState('');
   const [gpsCaptured, setGpsCaptured] = useState(false);
+  const [mapPinned, setMapPinned] = useState(false);
+  const [showMapPicker, setShowMapPicker] = useState(true);
   const [capturingGps, setCapturingGps] = useState(false);
   const [showManualCoords, setShowManualCoords] = useState(false);
   const [isPrimaryHome, setIsPrimaryHome] = useState(true);
@@ -406,6 +409,7 @@ export function SavedLocationsManager({ session }: { session: SessionInfoRespons
         setLat(pos.coords.latitude.toFixed(6));
         setLng(pos.coords.longitude.toFixed(6));
         setGpsCaptured(true);
+        setMapPinned(false);
         setCapturingGps(false);
         setMsg('Live GPS location captured automatically — enter your label and address, then save.');
       },
@@ -450,6 +454,7 @@ export function SavedLocationsManager({ session }: { session: SessionInfoRespons
       setLat('');
       setLng('');
       setGpsCaptured(false);
+      setMapPinned(false);
       setMsg('Saved location added.');
       await loadLocations();
     } catch (e2) {
@@ -562,24 +567,52 @@ export function SavedLocationsManager({ session }: { session: SessionInfoRespons
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <span className="block text-xs font-bold text-[#25263A]">
-                Pin Coordinates via GPS *
+                Pin Coordinates via Map or GPS *
               </span>
               <span className="text-[11px] text-[#77798B]">
-                No need to know latitude or longitude — capture your device GPS automatically when you are at this place.
+                No need to know latitude or longitude — drop a pin on the map or capture your device GPS automatically.
               </span>
             </div>
-            <Button type="button" variant="primary" disabled={capturingGps} onClick={fillFromGps}>
-              {capturingGps
-                ? 'Getting Live Location...'
-                : gpsCaptured
-                  ? 'Refresh My Live Location'
-                  : 'Use My Live Location'}
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => setShowMapPicker((prev) => !prev)}
+              >
+                {showMapPicker ? 'Hide Map' : 'Pin on Map'}
+              </Button>
+              <Button type="button" variant="primary" disabled={capturingGps} onClick={fillFromGps}>
+                {capturingGps
+                  ? 'Getting Live Location...'
+                  : gpsCaptured
+                    ? 'Refresh My Live Location'
+                    : 'Use My Live Location'}
+              </Button>
+            </div>
           </div>
+
+          {showMapPicker ? (
+            <MapPinPicker
+              lat={lat.trim() && Number.isFinite(Number(lat)) ? Number(lat) : null}
+              lng={lng.trim() && Number.isFinite(Number(lng)) ? Number(lng) : null}
+              ariaLabel="Pin saved location on map"
+              onSelectPoint={(pickedLat, pickedLng) => {
+                setLat(pickedLat.toFixed(6));
+                setLng(pickedLng.toFixed(6));
+                setGpsCaptured(false);
+                setMapPinned(true);
+                setErr(null);
+              }}
+            />
+          ) : null}
 
           {gpsCaptured && lat && lng ? (
             <p className="text-xs font-semibold text-[#239B73]">
               Live GPS coordinates captured ({Number(lat).toFixed(4)}, {Number(lng).toFixed(4)})
+            </p>
+          ) : mapPinned && lat && lng ? (
+            <p className="text-xs font-semibold text-[#6257D9]">
+              Map pin selected ({Number(lat).toFixed(4)}, {Number(lng).toFixed(4)})
             </p>
           ) : null}
 
@@ -596,7 +629,7 @@ export function SavedLocationsManager({ session }: { session: SessionInfoRespons
           {showManualCoords ? (
             <div className="grid gap-3 pt-1 sm:grid-cols-2">
               <label className="text-xs font-semibold text-[#25263A]">
-                Latitude (Optional if GPS used)
+                Latitude (Optional if GPS or map used)
                 <input
                   type="number"
                   step="any"
@@ -604,13 +637,14 @@ export function SavedLocationsManager({ session }: { session: SessionInfoRespons
                   onChange={(e) => {
                     setLat(e.target.value);
                     setGpsCaptured(false);
+                    setMapPinned(false);
                   }}
                   placeholder="e.g., 13.0827"
                   className="mt-1 min-h-[38px] w-full rounded-lg border border-[#EAE8F1] bg-white px-3 text-sm"
                 />
               </label>
               <label className="text-xs font-semibold text-[#25263A]">
-                Longitude (Optional if GPS used)
+                Longitude (Optional if GPS or map used)
                 <input
                   type="number"
                   step="any"
@@ -618,6 +652,7 @@ export function SavedLocationsManager({ session }: { session: SessionInfoRespons
                   onChange={(e) => {
                     setLng(e.target.value);
                     setGpsCaptured(false);
+                    setMapPinned(false);
                   }}
                   placeholder="e.g., 80.2707"
                   className="mt-1 min-h-[38px] w-full rounded-lg border border-[#EAE8F1] bg-white px-3 text-sm"
