@@ -521,6 +521,7 @@ export function createKyselyAuthRepo(db: Kysely<Phase2Database>): AuthRepository
           'vp.skills_json as skillsJson',
           'vp.created_at as createdAt'
         ])
+        .where('vp.verification_status', '!=', 'REJECTED')
         .orderBy('vp.created_at', 'desc')
         .limit(100);
 

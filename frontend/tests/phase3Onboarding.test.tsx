@@ -263,6 +263,11 @@ describe('@orbitra/frontend Phase 3 Auth, Regions, and Volunteer Onboarding UI',
       expect(screen.getByText(/Regional Volunteer Applications \(1\)/i)).toBeInTheDocument();
     });
 
+    // Verify Volunteer requires entering/selecting UUID, while Delete/Reject works without typing ID
+    expect(screen.getByRole('button', { name: 'Verify Volunteer' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Reject Application' })).not.toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Delete' })).not.toBeDisabled();
+
     fireEvent.click(screen.getByRole('button', { name: 'Select Volunteer' }));
     expect(screen.getByLabelText('Volunteer User UUID')).toHaveValue(VOLUNTEER_ID);
     fireEvent.change(screen.getByLabelText('Review Notes'), {
@@ -318,6 +323,94 @@ describe('@orbitra/frontend Phase 3 Auth, Regions, and Volunteer Onboarding UI',
 
     await waitFor(() => {
       expect(screen.getByText(/Password must be at least 10 characters long\./i)).toBeInTheDocument();
+    });
+  });
+
+  it('deletes/rejects a listed volunteer application directly without typing Volunteer User UUID', async () => {
+    let rejected = false;
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
+      const method = init?.method ?? 'GET';
+      if (url.includes('/regions')) {
+        return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
+      }
+      if (url.includes('/auth/session')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              userId: '55555555-5555-4555-8555-555555555555',
+              fullName: 'Meenakshi Coordinator',
+              role: 'COORDINATOR',
+              volunteerVerificationStatus: null,
+              permissions: ['volunteers:review'],
+              regionIds: [TN_REGION_ID],
+              csrfToken: 'coord_csrf_token_123456',
+              idleExpiresAt: '2026-11-28T01:00:00.000Z',
+              expiresAt: '2026-11-28T17:00:00.000Z'
+            }),
+            { status: 200 }
+          )
+        );
+      }
+      if (url.endsWith('/coordinator/volunteers') && method === 'GET') {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              items: rejected
+                ? []
+                : [
+                    {
+                      userId: VOLUNTEER_ID,
+                      fullName: 'AboorvaSri',
+                      regionId: TN_REGION_ID,
+                      verificationStatus: 'PENDING_VERIFICATION',
+                      availabilityStatus: 'UNAVAILABLE',
+                      skills: ['FIRST_AID'],
+                      createdAt: '2026-12-21T09:00:00.000Z'
+                    }
+                  ]
+            }),
+            { status: 200 }
+          )
+        );
+      }
+      if (url.includes(`/coordinator/volunteers/${VOLUNTEER_ID}/verify`) && method === 'POST') {
+        rejected = true;
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              userId: VOLUNTEER_ID,
+              fullName: 'AboorvaSri',
+              regionId: TN_REGION_ID,
+              verificationStatus: 'REJECTED',
+              availabilityStatus: 'UNAVAILABLE',
+              skills: ['FIRST_AID']
+            }),
+            { status: 200 }
+          )
+        );
+      }
+      return Promise.resolve(new Response(JSON.stringify({}), { status: 404 }));
+    });
+
+    window.location.hash = '#/staff';
+    render(
+      <I18nProvider initialLocale="en">
+        <App />
+      </I18nProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText('AboorvaSri')).toBeInTheDocument();
+    });
+
+    // UUID input stays empty: Verify is disabled, Delete works directly
+    expect(screen.getByLabelText('Volunteer User UUID')).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Verify Volunteer' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/AboorvaSri: REJECTED/i)).toBeInTheDocument();
     });
   });
 });

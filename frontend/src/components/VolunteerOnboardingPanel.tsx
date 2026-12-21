@@ -173,13 +173,32 @@ export function VolunteerOnboardingPanel({
     }
   };
 
-  const handleVerifyDecision = async (targetStatus: 'VERIFIED' | 'REJECTED' | 'SUSPENDED') => {
+  const listedVolunteers = volunteers.filter((v) => v.verificationStatus !== 'REJECTED');
+
+  const handleVerifyDecision = async (
+    targetStatus: 'VERIFIED' | 'REJECTED' | 'SUSPENDED',
+    explicitUserId?: string
+  ) => {
     if (!session) return;
+    let resolvedUserId = (explicitUserId ?? targetUserId).trim();
+    if (!resolvedUserId && targetStatus === 'REJECTED') {
+      if (listedVolunteers.length === 1) {
+        resolvedUserId = listedVolunteers[0]!.userId;
+      } else if (listedVolunteers.length > 1) {
+        setVerifyError('Click Delete on a volunteer row above or enter a Volunteer User UUID.');
+        return;
+      }
+    }
+    if (!resolvedUserId) {
+      setVerifyError('Enter or select a Volunteer User UUID first.');
+      return;
+    }
+
     setVerifyError(null);
     setVerifyResult(null);
     try {
       const res = await apiRequest<VolunteerProfileResponse>(
-        `/coordinator/volunteers/${targetUserId.trim()}/verify`,
+        `/coordinator/volunteers/${resolvedUserId}/verify`,
         {
           method: 'POST',
           csrfToken: session.csrfToken,
@@ -190,6 +209,12 @@ export function VolunteerOnboardingPanel({
         }
       );
       setVerifyResult(res);
+      if (targetStatus === 'REJECTED') {
+        setVolunteers((prev) => prev.filter((item) => item.userId !== resolvedUserId));
+        if (targetUserId.trim() === resolvedUserId) {
+          setTargetUserId('');
+        }
+      }
       await loadCoordinatorVolunteers();
     } catch (err) {
       setVerifyError(
@@ -392,13 +417,13 @@ export function VolunteerOnboardingPanel({
             </Button>
           </div>
 
-          {volunteers.length > 0 ? (
+          {listedVolunteers.length > 0 ? (
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
               <p className="text-xs font-bold text-slate-800">
-                Regional Volunteer Applications ({volunteers.length})
+                Regional Volunteer Applications ({listedVolunteers.length})
               </p>
               <ul className="max-h-56 space-y-1.5 overflow-y-auto text-xs">
-                {volunteers.map((v) => (
+                {listedVolunteers.map((v) => (
                   <li
                     key={v.userId}
                     className="flex flex-wrap items-center justify-between gap-2 rounded border border-slate-200 bg-white p-2"
@@ -412,13 +437,22 @@ export function VolunteerOnboardingPanel({
                       <span className="text-slate-600">• Skills: {v.skills.join(', ') || 'None'}</span>
                       <div className="mt-0.5 font-mono text-[11px] text-slate-500">{v.userId}</div>
                     </div>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      onClick={() => setTargetUserId(v.userId)}
-                    >
-                      Select Volunteer
-                    </Button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        onClick={() => setTargetUserId(v.userId)}
+                      >
+                        Select Volunteer
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="danger"
+                        onClick={() => void handleVerifyDecision('REJECTED', v.userId)}
+                      >
+                        Delete
+                      </Button>
+                    </div>
                   </li>
                 ))}
               </ul>
@@ -458,7 +492,7 @@ export function VolunteerOnboardingPanel({
             </Button>
             <Button
               variant="danger"
-              disabled={!targetUserId.trim()}
+              disabled={!targetUserId.trim() && listedVolunteers.length === 0}
               onClick={() => void handleVerifyDecision('REJECTED')}
             >
               {t('coordinator.rejectAction')}
