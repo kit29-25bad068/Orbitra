@@ -2,7 +2,24 @@
   "name": "orbitra-monorepo",
   "version": "0.2.0-phase2",
   "private": true,
-  "description": "ORBITRA — Networked Emergency Response & Action Mobilization (Phase 2 Foundation)",
+  "description": "ORBITRA — Networked Emergency Response & Action Mobilization (Connect • Inform • Protect)",
+  "homepage": "https://orbitra-citizen.vercel.app",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kit29-25bad068/Orbitra.git"
+  },
+  "keywords": [
+    "orbitra",
+    "emergency-response",
+    "disaster-management",
+    "pwa",
+    "offline-first",
+    "postgresql",
+    "postgis",
+    "react",
+    "typescript",
+    "express"
+  ],
   "workspaces": [
     "packages/*",
     "apps/*",
