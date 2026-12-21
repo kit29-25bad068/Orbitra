@@ -2,6 +2,7 @@
   "name": "orbitra-monorepo",
   "version": "0.2.0-phase2",
   "private": true,
+  "license": "MIT",
   "description": "ORBITRA — Networked Emergency Response & Action Mobilization (Connect • Inform • Protect)",
   "homepage": "https://orbitra-citizen.vercel.app",
   "repository": {

@@ -10,6 +10,7 @@
 [![Languages](https://img.shields.io/badge/Locales-6_Languages_(ta%2Fen%2Fhi%2Fkn%2Fml%2Fte)-6257D9?style=flat)](#)
 [![Offline Tests](https://img.shields.io/badge/Automated_Tests-75_Offline_Passed_(+10_DB_Gated)-success?style=flat)](#quality-gates--automated-testing)
 [![Safety](https://img.shields.io/badge/Guardrails-AI_Off_%E2%80%A2_Two--Person_Alerts-4789D8?style=flat)](#safety-guardrails--academic-prototype-notice)
+[![License](https://img.shields.io/badge/License-MIT-gray?style=flat)](LICENSE)
 
 **ORBITRA** (*Networked Emergency Response & Action Mobilization*) is an offline-resilient, multi-portal disaster coordination and emergency response platform uniting citizens, volunteers, regional coordinators, field responders, and administrators on a shared, audit-logged operational backbone.
 
@@ -202,6 +203,7 @@ npm run build
 
 ---
 
-## 📄 Repository & Ownership
+## 📄 License & Repository
 
-ORBITRA is maintained as an academic emergency-response prototype (`"private": true` in [package.json](package.json)) at [kit29-25bad068/Orbitra](https://github.com/kit29-25bad068/Orbitra).
+ORBITRA is open-source software licensed under the [MIT License](LICENSE) at [kit29-25bad068/Orbitra](https://github.com/kit29-25bad068/Orbitra).
+*(Workspace root remains `"private": true` in [package.json](package.json) to prevent accidental npm registry publishing of the monorepo root.)*
